@@ -1,0 +1,232 @@
+package com.meshaid.mesh.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.os.IBinder
+import android.os.PowerManager
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import com.meshaid.core.util.Constants
+import com.meshaid.mesh.routing.MeshRouter
+import com.meshaid.transport.api.Transport
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+/**
+ * Foreground service that keeps the mesh relay running even when
+ * the app is in the background.
+ *
+ * Required because:
+ * - BLE scanning/advertising needs continuous execution
+ * - Android Doze mode kills background services aggressively
+ * - OEM battery optimizers (Xiaomi, Oppo, Vivo) are even more aggressive
+ *
+ * Displays a persistent notification showing mesh status (connected peers,
+ * messages relayed, etc.) so the user knows it's running.
+ */
+class MeshService : Service() {
+
+    companion object {
+        private const val TAG = "MeshService"
+
+        const val ACTION_START = "com.meshaid.mesh.START"
+        const val ACTION_STOP = "com.meshaid.mesh.STOP"
+
+        /** Get an intent to start the mesh service */
+        fun startIntent(context: Context): Intent {
+            return Intent(context, MeshService::class.java).apply {
+                action = ACTION_START
+            }
+        }
+
+        /** Get an intent to stop the mesh service */
+        fun stopIntent(context: Context): Intent {
+            return Intent(context, MeshService::class.java).apply {
+                action = ACTION_STOP
+            }
+        }
+
+        /** Check if the device is ignoring battery optimizations */
+        fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            return pm.isIgnoringBatteryOptimizations(context.packageName)
+        }
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var batteryMonitorJob: Job? = null
+
+    // These will be injected via the companion or set externally
+    // In a full implementation, Hilt would inject these
+    var meshRouter: MeshRouter? = null
+    var transports: List<Transport> = emptyList()
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        Log.d(TAG, "MeshService created")
+        createNotificationChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_START -> startMesh()
+            ACTION_STOP -> stopMesh()
+            else -> startMesh() // Default to starting
+        }
+
+        // Restart if killed by the system
+        return START_STICKY
+    }
+
+    private fun startMesh() {
+        Log.d(TAG, "Starting mesh relay")
+
+        // Start as foreground service with persistent notification
+        val notification = buildNotification("Mesh relay active", "Scanning for nearby devices…")
+        startForeground(Constants.FOREGROUND_NOTIFICATION_ID, notification)
+
+        // Start all transports
+        for (transport in transports) {
+            if (transport.isAvailable() && transport.isEnabled()) {
+                transport.start()
+                Log.d(TAG, "Started transport: ${transport.type}")
+            } else {
+                Log.w(TAG, "Transport ${transport.type} not available or not enabled")
+            }
+        }
+
+        // Start the mesh router
+        meshRouter?.start()
+
+        // Start battery monitoring for duty cycle adaptation
+        startBatteryMonitoring()
+    }
+
+    private fun stopMesh() {
+        Log.d(TAG, "Stopping mesh relay")
+
+        batteryMonitorJob?.cancel()
+        meshRouter?.stop()
+
+        for (transport in transports) {
+            transport.stop()
+        }
+
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    /**
+     * Monitor battery state and update transport duty cycles accordingly.
+     */
+    private fun startBatteryMonitoring() {
+        batteryMonitorJob = scope.launch {
+            while (isActive) {
+                val batteryStatus = getBatteryStatus()
+                for (transport in transports) {
+                    transport.updateDutyCycle(
+                        batteryStatus.first,
+                        batteryStatus.second
+                    )
+                }
+
+                // Update notification with battery info
+                updateNotification(batteryStatus.first, batteryStatus.second)
+
+                delay(60_000) // Check every minute
+            }
+        }
+    }
+
+    /**
+     * Get current battery percentage and charging state.
+     */
+    private fun getBatteryStatus(): Pair<Int, Boolean> {
+        val batteryIntent = registerReceiver(
+            null,
+            IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+        )
+
+        val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+        val percent = if (level >= 0 && scale > 0) (level * 100 / scale) else 50
+
+        val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
+
+        return Pair(percent, isCharging)
+    }
+
+    private fun createNotificationChannel() {
+        val channel = NotificationChannel(
+            Constants.NOTIFICATION_CHANNEL_ID,
+            "Mesh Relay",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Keeps the mesh relay running to connect you with nearby devices"
+            setShowBadge(false)
+        }
+
+        val notificationManager = getSystemService(NotificationManager::class.java)
+        notificationManager.createNotificationChannel(channel)
+    }
+
+    private fun buildNotification(title: String, text: String): Notification {
+        // Intent to open the app when notification is tapped
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            0,
+            packageManager.getLaunchIntentForPackage(packageName),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        return NotificationCompat.Builder(this, Constants.NOTIFICATION_CHANNEL_ID)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setSmallIcon(android.R.drawable.ic_dialog_info) // Placeholder icon for MVP
+            .setOngoing(true)
+            .setContentIntent(pendingIntent)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+    }
+
+    private fun updateNotification(batteryPercent: Int, isCharging: Boolean) {
+        val chargingText = if (isCharging) "⚡ Charging" else "🔋 $batteryPercent%"
+        val modeText = when {
+            isCharging -> "Active scanning"
+            batteryPercent > 50 -> "Normal scanning"
+            batteryPercent > 20 -> "Reduced scanning"
+            else -> "Low-power scanning"
+        }
+
+        val notification = buildNotification(
+            "MeshAid Relay — $chargingText",
+            "$modeText • Connecting you to nearby devices"
+        )
+
+        val notificationManager = getSystemService(NotificationManager::class.java)
+        notificationManager.notify(Constants.FOREGROUND_NOTIFICATION_ID, notification)
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+        Log.d(TAG, "MeshService destroyed")
+    }
+}

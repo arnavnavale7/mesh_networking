@@ -1,0 +1,94 @@
+package com.meshaid.transport.ble
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.le.AdvertiseCallback
+import android.bluetooth.le.AdvertiseData
+import android.bluetooth.le.AdvertiseSettings
+import android.bluetooth.le.BluetoothLeAdvertiser
+import android.os.ParcelUuid
+import android.util.Log
+
+/**
+ * Manages BLE advertising for MeshAid device discovery.
+ *
+ * Advertises a custom service UUID so that scanning devices can
+ * identify us as a MeshAid peer. Supports duty cycling by
+ * starting/stopping advertising on a schedule.
+ */
+class BleAdvertiser(
+    private val bluetoothAdapter: BluetoothAdapter
+) {
+    companion object {
+        private const val TAG = "BleAdvertiser"
+    }
+
+    private var advertiser: BluetoothLeAdvertiser? = null
+    private var isAdvertising = false
+
+    private val advertiseCallback = object : AdvertiseCallback() {
+        override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
+            Log.d(TAG, "Advertising started successfully")
+            isAdvertising = true
+        }
+
+        override fun onStartFailure(errorCode: Int) {
+            Log.e(TAG, "Advertising failed to start: error=$errorCode")
+            isAdvertising = false
+        }
+    }
+
+    /**
+     * Start BLE advertising with our service UUID.
+     */
+    @SuppressLint("MissingPermission")
+    fun startAdvertising() {
+        if (isAdvertising) return
+
+        advertiser = bluetoothAdapter.bluetoothLeAdvertiser
+        if (advertiser == null) {
+            Log.e(TAG, "BLE Advertiser not available on this device")
+            return
+        }
+
+        val settings = AdvertiseSettings.Builder()
+            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
+            .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
+            .setConnectable(true)
+            .setTimeout(0) // Advertise indefinitely
+            .build()
+
+        val data = AdvertiseData.Builder()
+            .setIncludeDeviceName(false) // Save space in the adv packet
+            .setIncludeTxPowerLevel(false)
+            .addServiceUuid(ParcelUuid(BleConstants.SERVICE_UUID))
+            .build()
+
+        val scanResponse = AdvertiseData.Builder()
+            .setIncludeDeviceName(true)
+            .build()
+
+        try {
+            advertiser?.startAdvertising(settings, data, scanResponse, advertiseCallback)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to start advertising", e)
+        }
+    }
+
+    /**
+     * Stop BLE advertising.
+     */
+    @SuppressLint("MissingPermission")
+    fun stopAdvertising() {
+        if (!isAdvertising) return
+
+        try {
+            advertiser?.stopAdvertising(advertiseCallback)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to stop advertising", e)
+        }
+        isAdvertising = false
+    }
+
+    fun isCurrentlyAdvertising(): Boolean = isAdvertising
+}
