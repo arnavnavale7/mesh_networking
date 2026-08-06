@@ -34,15 +34,11 @@ import java.net.ServerSocket
 import java.net.Socket
 
 /**
- * Wi-Fi Direct transport for higher-bandwidth data transfer.
+ * Concrete implementation of the [Transport] interface for Wi-Fi Direct.
  *
- * Used as an upgrade path from BLE when there's a large volume
- * of messages to sync. BLE handles discovery and manifest exchange,
- * then the sync engine escalates to Wi-Fi Direct for bulk transfer
- * when the data exceeds the configured threshold.
- *
- * Uses WifiP2pManager for peer discovery and group formation,
- * then TCP sockets over the Wi-Fi Direct group for data transfer.
+ * Utilizes the Android system P2P manager to scan for Wi-Fi Direct peers, handle peer invitation
+ * handshakes, designate Group Owner (GO) nodes, spin up TCP server sockets, and stream messages
+ * asynchronously through raw sockets.
  */
 class WifiDirectTransport(
     private val context: Context
