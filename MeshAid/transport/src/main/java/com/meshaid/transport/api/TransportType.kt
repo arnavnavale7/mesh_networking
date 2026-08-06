@@ -1,8 +1,9 @@
 package com.meshaid.transport.api
 
 /**
- * Types of transport available for mesh communication.
- * Designed to be extensible — LoRa will be added in Phase 4.
+ * Enum defining the supported physical communication media.
+ *
+ * Designed to be highly extensible for future additions of long-range protocols like LoRa.
  */
 enum class TransportType {
     BLE,
