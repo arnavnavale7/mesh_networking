@@ -5,15 +5,11 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.protobuf.ProtoNumber
 
 /**
- * The core message envelope used for all mesh communication.
+ * The standard message envelope representing serialized packets transmitted over physical transports.
  *
- * Every message — chat, SOS, check-in, bulletin, ACK — uses this envelope.
- * Two separate expiry mechanisms:
- * - [ttlHops] bounds how far a message spreads (decremented at each relay)
- * - [expiresAt] bounds how long it lingers in any device's queue (wall-clock)
- *
- * The [id] is computed as SHA-256(senderPubKey + timestamp + nonce) by the originator
- * and is globally unique.
+ * Exchanged between BLE or Wi-Fi Direct connections and mapped into database records. Provides fields
+ * for cryptographically verifying sender signatures, validating time-to-live (TTL) limits, checking
+ * wall-clock expiry bounds, and accessing text payloads.
  */
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
