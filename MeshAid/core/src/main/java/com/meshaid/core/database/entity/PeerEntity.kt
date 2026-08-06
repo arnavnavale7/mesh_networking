@@ -5,9 +5,10 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 
 /**
- * Room entity for caching known peer information.
- * Tracks peers we've encountered on the mesh for display
- * and reconnection purposes.
+ * Room database entity representing a known peer device in the mesh.
+ *
+ * Caches device discovery info, including unique public key fingerprints, display names,
+ * connection logs, and registration timestamps.
  */
 @Entity(tableName = "peers")
 data class PeerEntity(
