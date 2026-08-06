@@ -25,16 +25,11 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * BLE transport implementation for MeshAid.
+ * Concrete implementation of the [Transport] interface for Bluetooth Low Energy.
  *
- * Combines advertising, scanning, GATT server, and GATT client
- * into a single Transport interface. Supports duty cycling based
- * on battery state to balance mesh availability vs. power consumption.
- *
- * Both advertises (so others can find us) and scans (so we find others)
- * simultaneously. When a peer is discovered via scanning, we connect
- * as a GATT client. When a peer finds us via advertising, they connect
- * to our GATT server.
+ * Coordinates scanning, advertising, GATT server startup, and GATT client connections
+ * under a single unified lifecycle. Integrates battery-aware duty cycling to throttle radio power
+ * usage when device energy levels fall below safety thresholds.
  */
 class BleTransport(
     private val context: Context
