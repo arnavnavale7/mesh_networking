@@ -1,9 +1,10 @@
 package com.meshaid.core.util
 
 /**
- * Application-wide constants and configuration defaults.
- * Many of these are tunable — the values here are sensible defaults
- * for the initial MVP.
+ * Application-wide configuration parameters, timeouts, memory bounds, and protocol constants.
+ *
+ * Defines values for Bloom filter bits, BLE MTU, Wi-Fi Direct port bindings, queue limits,
+ * battery-driven duty cycles, and TTL hops.
  */
 object Constants {
     // --- Mesh Protocol ---
