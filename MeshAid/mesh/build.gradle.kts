@@ -26,4 +26,5 @@ dependencies {
     implementation(project(":transport"))
     implementation(libs.core.ktx)
     implementation(libs.coroutines.android)
+    implementation(libs.serialization.protobuf)
 }
