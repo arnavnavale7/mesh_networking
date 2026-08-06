@@ -14,13 +14,11 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Priority-ordered message queue backed by Room database.
+ * A priority-ordered message queue backed by the local Room database.
  *
- * Handles:
- * - Priority-ordered retrieval (SOS first, then medical, then check-in, then general)
- * - Continuous maintenance: purge expired messages, evict when over capacity
- * - Never evicts SOS messages unless they're expired
- * - Dedup cache cleanup
+ * Coordinates Store-Carry-Forward operations including priority sorting (pushing SOS packets
+ * first), regular background queue maintenance loops to prune expired data packets, size-capped
+ * eviction policies that preserve SOS messages, and seen-message deduplication updates.
  */
 class MessageQueue(
     private val messageDao: MessageDao,
