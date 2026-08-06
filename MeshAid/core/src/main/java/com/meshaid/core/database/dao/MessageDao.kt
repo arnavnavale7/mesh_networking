@@ -8,7 +8,12 @@ import com.meshaid.core.database.entity.MessageEntity
 import kotlinx.coroutines.flow.Flow
 
 /**
- * Data Access Object for the message store-carry-forward queue.
+ * Data Access Object (DAO) for managing [MessageEntity] instances in the local database.
+ *
+ * Serves as the persistence backing for the Store-Carry-Forward message queue. Allows
+ * querying messages by routing priority (so that emergency signals propagate first), filtering by
+ * target destination (1:1 conversations vs. global broadcasts), cleaning up expired packets, and
+ * tracking local delivery statuses.
  */
 @Dao
 interface MessageDao {
