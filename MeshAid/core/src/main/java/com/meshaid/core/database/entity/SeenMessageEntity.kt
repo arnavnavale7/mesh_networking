@@ -6,10 +6,11 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /**
- * Room entity for the deduplication cache.
- * Tracks recently-seen message IDs to avoid re-processing messages
- * we've already handled. Entries are periodically purged based on
- * [firstSeenAt] + retention window.
+ * Room database entity storing a historical record of recently encountered message IDs.
+ *
+ * This index is essential for preventing redundant packet forwarding loops (broadcast storms) and
+ * for generating accurate Bloom Filter summaries when peers connect. Entries are periodically
+ * pruned based on [firstSeenAt] to bound database size.
  */
 @Entity(
     tableName = "seen_messages",
