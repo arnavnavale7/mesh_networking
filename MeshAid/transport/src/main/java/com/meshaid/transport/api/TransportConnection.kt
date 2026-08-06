@@ -3,15 +3,11 @@ package com.meshaid.transport.api
 import kotlinx.coroutines.flow.Flow
 
 /**
- * Represents an active bidirectional data connection to a peer.
+ * Represents an active bidirectional point-to-point connection with a remote peer.
  *
- * The connection provides a simple byte-stream abstraction over
- * the underlying transport (BLE GATT, Wi-Fi Direct socket, etc.).
- *
- * Messages are framed: each logical message is prefixed with a
- * 4-byte big-endian length header followed by the payload bytes.
- * The implementation handles chunking for transports with limited
- * MTU (e.g., BLE GATT characteristics).
+ * Provides a framed byte stream interface over the physical link. Length prefixes are enforced,
+ * and chunking/reassembly logic is automatically handled internally to accommodate hardware MTU
+ * limitations (such as BLE characteristics).
  */
 interface TransportConnection {
     /** The peer this connection is established with */
