@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MeshAid</string>
+    <string name="mesh_relay_channel">Mesh Relay</string>
+    <string name="mesh_relay_channel_description">Keeps the mesh relay running to connect you with nearby devices</string>
+    <string name="notification_title_active">Mesh relay active</string>
+    <string name="notification_text_scanning">Scanning for nearby devices…</string>
+</resources>
