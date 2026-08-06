@@ -76,4 +76,7 @@ dependencies {
     // Core
     implementation(libs.core.ktx)
     implementation(libs.coroutines.android)
+
+    // Room (required for DatabaseModule)
+    implementation(libs.room.runtime)
 }
