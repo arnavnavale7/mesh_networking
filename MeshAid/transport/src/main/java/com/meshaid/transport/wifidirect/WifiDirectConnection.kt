@@ -15,11 +15,10 @@ import java.io.DataOutputStream
 import java.net.Socket
 
 /**
- * Wi-Fi Direct connection using TCP sockets.
+ * Concrete implementation of the [TransportConnection] interface using raw TCP sockets.
  *
- * Messages are framed with a 4-byte big-endian length header
- * followed by the payload, same framing as BLE but without chunking
- * (TCP handles segmentation).
+ * Implements message framing by prefixing payloads with a 4-byte length header.
+ * Runs reading loops asynchronously inside Coroutine IO scopes.
  */
 class WifiDirectConnection(
     override val peer: TransportPeer,
