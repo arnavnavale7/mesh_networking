@@ -16,11 +16,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Manages BLE scanning for MeshAid peer discovery.
+ * Coordinates and executes Bluetooth Low Energy (BLE) central scanning.
  *
- * Scans for devices advertising our custom service UUID.
- * Uses ScanFilter to avoid Android's background scan throttling
- * and to only discover MeshAid devices.
+ * Configures hardware filters to target the custom MeshAid Service UUID (minimizing background
+ * battery drain), maps discoveries into [TransportPeer] objects, and periodically prunes
+ * stale, inactive peers from the active peer list.
  */
 class BleScanner(
     private val bluetoothAdapter: BluetoothAdapter
