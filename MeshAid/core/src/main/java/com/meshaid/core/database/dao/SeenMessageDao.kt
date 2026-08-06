@@ -7,7 +7,11 @@ import androidx.room.Query
 import com.meshaid.core.database.entity.SeenMessageEntity
 
 /**
- * Data Access Object for the message deduplication cache.
+ * Data Access Object (DAO) for managing [SeenMessageEntity] entries.
+ *
+ * Keeps track of all message IDs ever received or processed by the local device. This ledger
+ * is critical for preventing duplicate processing of flooded messages and for populating the Bloom
+ * Filter during synchronization handshakes.
  */
 @Dao
 interface SeenMessageDao {
