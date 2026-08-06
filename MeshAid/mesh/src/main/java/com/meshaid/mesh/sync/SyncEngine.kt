@@ -9,6 +9,7 @@ import com.meshaid.core.database.entity.SeenMessageEntity
 import com.meshaid.core.model.MessageEnvelope
 import com.meshaid.core.util.Constants
 import com.meshaid.transport.api.TransportConnection
+import kotlinx.coroutines.launch
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.protobuf.ProtoBuf
 
