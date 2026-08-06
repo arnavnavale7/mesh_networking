@@ -10,11 +10,10 @@ import android.os.ParcelUuid
 import android.util.Log
 
 /**
- * Manages BLE advertising for MeshAid device discovery.
+ * Coordinates and executes Bluetooth Low Energy (BLE) peripheral advertising.
  *
- * Advertises a custom service UUID so that scanning devices can
- * identify us as a MeshAid peer. Supports duty cycling by
- * starting/stopping advertising on a schedule.
+ * Configures the BLE advertisement payload with custom MeshAid Service UUIDs, manages
+ * start/stop request state transitions, and leverages system callbacks to verify success.
  */
 class BleAdvertiser(
     private val bluetoothAdapter: BluetoothAdapter
