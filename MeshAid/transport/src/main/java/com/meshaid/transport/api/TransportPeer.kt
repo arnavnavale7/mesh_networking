@@ -1,10 +1,10 @@
 package com.meshaid.transport.api
 
 /**
- * Represents a peer device discovered by a transport layer.
- * This is the transport-level view of a peer — it knows about
- * the physical connection but not about mesh identity (public keys, etc.).
- * The mesh layer maps TransportPeers to mesh-level Peer identities.
+ * Represents a physical remote node discovered on a specific transport medium.
+ *
+ * Captures transport-layer metadata (such as MAC addresses, signal indicators, and radio types)
+ * before resolving the node to a cryptographically validated mesh-level peer identity.
  */
 data class TransportPeer(
     /** Transport-level identifier (e.g., BLE MAC address, Wi-Fi Direct device address) */
