@@ -9,18 +9,11 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
- * Bloom filter implementation for the manifest exchange protocol.
+ * A probabilistic data structure used to verify set membership of message IDs.
  *
- * Used to compactly represent the set of message IDs a device holds.
- * During sync, each device sends its Bloom filter to the peer.
- * The peer then checks which of its own message IDs are NOT in the
- * received filter — those are messages the sender doesn't have,
- * forming the pull list.
- *
- * False positives mean occasionally missing a forward (the peer thinks
- * we have a message when we don't), but this self-heals on the next
- * encounter with any other peer. False negatives are impossible —
- * if the filter says we don't have a message, we truly don't.
+ * Facilitates bandwidth-efficient message synchronization. By summarizing local message IDs into a
+ * compact bit array, it allows remote peers to compute difference lists without transmitting entire
+ * message lists. Includes false positive rates estimations and double-hash generation.
  */
 class BloomFilter(
     /** Size of the bit array */
