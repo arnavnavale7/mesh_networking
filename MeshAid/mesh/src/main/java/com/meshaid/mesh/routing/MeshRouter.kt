@@ -29,17 +29,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * Core mesh router implementing the flooding/gossip protocol.
+ * The core mesh routing orchestrator implementing the flooding/gossip propagation protocols.
  *
- * Responsibilities:
- * - Coordinates transports (BLE, Wi-Fi Direct) for peer discovery
- * - Triggers sync when new peers are encountered
- * - Processes received messages: verify → dedup → deliver/forward
- * - Creates and signs outgoing messages
- * - Generates ACK envelopes on successful delivery
- *
- * This is the main orchestrator that ties together the transport layer,
- * sync engine, and message queue.
+ * Coordinates BLE and Wi-Fi Direct transports, processes incoming and outgoing message flows,
+ * handles cryptographic signature verification, enforces de-duplication checks, triggers
+ * synchronization routines on new peer discoveries, and forwards SOS/emergency broadcasts.
  */
 class MeshRouter(
     private val messageDao: MessageDao,
