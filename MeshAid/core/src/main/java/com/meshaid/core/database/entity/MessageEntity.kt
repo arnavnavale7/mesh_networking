@@ -6,9 +6,10 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /**
- * Room entity for persisting messages in the store-carry-forward queue.
- * Indexed by priority + createdAt for efficient priority-ordered retrieval,
- * and by expiresAt for efficient expiry purging.
+ * Room database entity representing a single message packet in the local store-carry-forward queue.
+ *
+ * Indexed by multiple columns including priority/createdAt (for swift prioritization routing) and
+ * expiresAt (for scheduled message pruning of expired TTL packets).
  */
 @Entity(
     tableName = "messages",
