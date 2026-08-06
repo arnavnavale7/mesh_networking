@@ -1,8 +1,10 @@
 package com.meshaid.core.model
 
 /**
- * Types of messages that can be sent through the mesh network.
- * Each type has different routing and encryption behavior.
+ * Enum defining the routing, payload, and encryption types supported by the MeshAid mesh protocol.
+ *
+ * Distinguishes between encrypted peer conversations, public emergency beacons, status logs,
+ * local boards, and transport acknowledgments.
  */
 enum class MessageType(val value: Int) {
     /** Encrypted 1:1 or group chat message */
