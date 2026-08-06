@@ -4,14 +4,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * Pluggable transport interface for mesh communication.
+ * A pluggable abstraction interface for underlying communication layers.
  *
- * Each transport implementation (BLE, Wi-Fi Direct, Wi-Fi Aware, LoRa)
- * implements this interface. The mesh routing layer works with transports
- * through this abstraction, so new hardware can be added without touching
- * upper layers.
- *
- * Lifecycle: [start] → discovery + connections → [stop]
+ * Exposes a unified API for starting/stopping hardware discovery radios, monitoring peer states,
+ * accepting incoming client connections, connecting to remote peers, and dynamically updating
+ * advertising intervals to conserve battery power.
  */
 interface Transport {
 
