@@ -1,11 +1,10 @@
 package com.meshaid.core.model
 
 /**
- * Message priority levels. Lower numeric value = higher priority.
- * Used for queue ordering and eviction decisions.
+ * Priority levels for messages stored in the local cache queues.
  *
- * Priority ordering during transfer: SOS first, then MEDICAL,
- * then CHECKIN, then GENERAL. Within same priority, older messages first.
+ * Lower values translate to higher priorities. This priority ranking is evaluated when ordering
+ * outbound synchronization payloads and when executing size-limit eviction routines.
  */
 object MessagePriority {
     /** Highest priority — emergency distress signal, never evicted unless expired */
