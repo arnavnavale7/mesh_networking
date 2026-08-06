@@ -12,6 +12,10 @@ import com.meshaid.core.database.entity.SeenMessageEntity
 /**
  * Room database for MeshAid local storage.
  *
+ * This database acts as the central local cache for the application, storing message
+ * envelopes (both sent and received), the history of message IDs seen (used to prevent
+ * duplicates and assist Bloom Filter synchronization), and metadata about discovered peers.
+ *
  * Contains three tables:
  * - messages: the store-carry-forward message queue
  * - seen_messages: deduplication cache
