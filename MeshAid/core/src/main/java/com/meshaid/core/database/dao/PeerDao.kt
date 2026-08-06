@@ -8,7 +8,11 @@ import com.meshaid.core.database.entity.PeerEntity
 import kotlinx.coroutines.flow.Flow
 
 /**
- * Data Access Object for the peer cache.
+ * Data Access Object (DAO) for managing [PeerEntity] instances in the local database.
+ *
+ * Provides query and transaction definitions to insert/update peers, find peers by unique
+ * cryptographic fingerprint, stream known peers ordered by activity, modify display names,
+ * and track counts of discovered devices.
  */
 @Dao
 interface PeerDao {
