@@ -1,7 +1,10 @@
 package com.meshaid.core.model
 
 /**
- * Represents a peer device discovered on the mesh network.
+ * Represents a logical peer device discovered on the mesh network.
+ *
+ * Encapsulates status flags, connection parameters, identity fingerprints, cryptographic public keys,
+ * and transmission quality metrics (like signal strength indicators).
  */
 data class Peer(
     /** Public key fingerprint — serves as the unique device identity */
