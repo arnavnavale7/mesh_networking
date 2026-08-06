@@ -1,0 +1,7 @@
+.idea/
+MeshAid/.idea/
+**/build/
+*.iml
+local.properties
+.gradle/
+*.class
