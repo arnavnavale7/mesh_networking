@@ -54,20 +54,30 @@ fun ChatListScreen(
     val nearbyPeers by peersViewModel.nearbyPeers.collectAsState()
     val telemetry by homeViewModel.telemetry.collectAsState()
 
-    // Map discovered nearby peers to their solved identity fingerprint in database
+    // Map all discovered nearby peers to AvailableDevice entries.
+    // DB lookup is used for optional enrichment (fingerprint / stored display name)
+    // but is NOT a gate — a peer that has never exchanged messages is still shown
+    // using its BLE device name or MAC address suffix as a fallback label.
     val availableDevices = remember(nearbyPeers, knownPeers) {
-        nearbyPeers.mapNotNull { transportPeer ->
-            val peerEntity = knownPeers.find { it.displayName == transportPeer.name }
-            if (peerEntity != null) {
-                AvailableDevice(
-                    fingerprint = peerEntity.fingerprint,
-                    name = peerEntity.displayName,
-                    rssi = transportPeer.rssi,
-                    isOnline = true
-                )
-            } else {
-                null
+        nearbyPeers.map { transportPeer ->
+            // Capture name in a local val BEFORE any lambdas.
+            // Kotlin cannot smart-cast a public property declared in a different module
+            // inside a nested lambda, but it can smart-cast a local val.
+            val bleName: String? = transportPeer.name
+            // Try to enrich with stored fingerprint using the captured local val.
+            val peerEntity = knownPeers.firstOrNull { entity ->
+                entity.connectionType == transportPeer.transportType.name &&
+                    bleName != null &&
+                    entity.displayName.contains(bleName, ignoreCase = true)
             }
+            AvailableDevice(
+                fingerprint = peerEntity?.fingerprint ?: transportPeer.address,
+                name = peerEntity?.displayName
+                    ?: bleName?.takeIf { it.isNotBlank() }
+                    ?: "Device \u2026${transportPeer.address.takeLast(5)}",
+                rssi = transportPeer.rssi,
+                isOnline = true
+            )
         }.distinctBy { it.fingerprint }
     }
 
