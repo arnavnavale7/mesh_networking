@@ -2,78 +2,200 @@ package com.meshaid.app.ui.screens.chat
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Chat
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
-import com.meshaid.app.ui.theme.DarkSurfaceVariant
+import com.meshaid.app.ui.screens.home.HomeViewModel
+import com.meshaid.app.ui.screens.peers.PeersViewModel
 import com.meshaid.app.ui.theme.Orange60
-import com.meshaid.app.ui.theme.TextSecondary
+import com.meshaid.app.ui.theme.SafeGreen
+import com.meshaid.app.ui.theme.SosRed
+import com.meshaid.app.ui.theme.WarningAmber
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+data class AvailableDevice(
+    val fingerprint: String,
+    val name: String,
+    val rssi: Int?,
+    val isOnline: Boolean
+)
+
 @Composable
 fun ChatListScreen(
     navController: NavController,
-    viewModel: ChatViewModel = hiltViewModel()
+    viewModel: ChatViewModel = hiltViewModel(),
+    peersViewModel: PeersViewModel = hiltViewModel(),
+    homeViewModel: HomeViewModel = hiltViewModel()
 ) {
     val conversations by viewModel.conversations.collectAsState()
     val knownPeers by viewModel.knownPeers.collectAsState()
+    val nearbyPeers by peersViewModel.nearbyPeers.collectAsState()
+    val telemetry by homeViewModel.telemetry.collectAsState()
+
+    var isSearchActive by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+
+    // Map discovered nearby peers to their solved identity fingerprint in database
+    val availableDevices = remember(nearbyPeers, knownPeers) {
+        nearbyPeers.mapNotNull { transportPeer ->
+            val peerEntity = knownPeers.find { it.displayName == transportPeer.name }
+            if (peerEntity != null) {
+                AvailableDevice(
+                    fingerprint = peerEntity.fingerprint,
+                    name = peerEntity.displayName,
+                    rssi = transportPeer.rssi,
+                    isOnline = true
+                )
+            } else {
+                null
+            }
+        }.distinctBy { it.fingerprint }
+    }
+
+    // Filter calculations
+    val filteredAvailable = remember(availableDevices, searchQuery) {
+        availableDevices.filter { it.name.contains(searchQuery, ignoreCase = true) }
+    }
+
+    val filteredChats = remember(conversations, searchQuery) {
+        conversations.filter {
+            it.peerName.contains(searchQuery, ignoreCase = true) ||
+                    it.lastMessage.contains(searchQuery, ignoreCase = true)
+        }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .padding(16.dp)
     ) {
-        Text(
-            text = "Messages",
-            style = MaterialTheme.typography.headlineLarge,
-            color = MaterialTheme.colorScheme.onSurface
-        )
+        // 1. TOP APP BAR (Normal vs Search Mode)
+        if (isSearchActive) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = {
+                        isSearchActive = false
+                        searchQuery = ""
+                    }
+                ) {
+                    Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Exit Search")
+                }
 
-        Spacer(modifier = Modifier.height(4.dp))
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Search messages or people...") },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    shape = RoundedCornerShape(24.dp),
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(imageVector = Icons.Default.Clear, contentDescription = "Clear search")
+                            }
+                        }
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                    )
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Messages",
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
 
-        Text(
-            text = "Connects you to people nearby, who relay onward",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+                IconButton(onClick = { isSearchActive = true }) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = "Search",
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+            }
+        }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        // 2. NETWORK TELEMETRY STATUS BAR
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(if (telemetry.isBluetoothEnabled) SafeGreen else SosRed)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Bluetooth: ${if (telemetry.isBluetoothEnabled) "Active" else "Inactive"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
 
-        if (conversations.isEmpty() && knownPeers.isEmpty()) {
-            // Empty state
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(if (telemetry.isWifiOnline) SafeGreen else WarningAmber)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Internet: ${if (telemetry.isWifiOnline) "Online" else "Offline"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // 3. RESULTS PANELS
+        if (isSearchActive && filteredAvailable.isEmpty() && filteredChats.isEmpty()) {
+            // Search Empty State
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -81,65 +203,195 @@ fun ChatListScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        imageVector = Icons.Default.Chat,
-                        contentDescription = null,
-                        modifier = Modifier.size(64.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
                     Text(
-                        text = "No conversations yet",
+                        text = "No results found",
                         style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "When nearby MeshAid devices are found, " +
-                            "you can start chatting. Messages travel " +
-                            "hop-by-hop through the mesh.",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "No people or conversations found matching \"$searchQuery\"",
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 32.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp),
                         textAlign = TextAlign.Center
                     )
                 }
             }
         } else {
             LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                contentPadding = PaddingValues(bottom = 16.dp)
             ) {
-                // Show conversations
-                items(conversations) { conversation ->
-                    ConversationCard(conversation) {
-                        viewModel.selectPeer(conversation.peerFingerprint)
-                        navController.navigate("chat/${conversation.peerFingerprint}")
+                // A. AVAILABLE DEVICES ROW (Only show in normal mode, or if filtering has results)
+                if (!isSearchActive || filteredAvailable.isNotEmpty()) {
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "AVAILABLE DEVICES",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+
+                            if (availableDevices.isEmpty()) {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Text(
+                                            text = "NO NEARBY DEVICES",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Turn on Bluetooth to discover nearby MeshAid users.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            } else {
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    contentPadding = PaddingValues(vertical = 4.dp)
+                                ) {
+                                    items(filteredAvailable) { device ->
+                                        AvailableDeviceItem(device) {
+                                            viewModel.selectPeer(device.fingerprint)
+                                            navController.navigate("chat/${device.fingerprint}")
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
-                // Show discovered peers without conversations
-                val conversationPeers = conversations.map { it.peerFingerprint }.toSet()
-                val newPeers = knownPeers.filter { it.fingerprint !in conversationPeers }
+                // B. RECENT CHATS LIST
+                item {
+                    Text(
+                        text = "RECENT CHATS",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
 
-                if (newPeers.isNotEmpty()) {
+                val chatList = if (isSearchActive) filteredChats else conversations
+
+                if (chatList.isEmpty()) {
                     item {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "Discovered Peers",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    text = "NO RECENT CHATS",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Start a conversation with someone nearby.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
-
-                    items(newPeers) { peer ->
-                        PeerCard(peer.displayName, peer.fingerprint) {
-                            viewModel.selectPeer(peer.fingerprint)
-                            navController.navigate("chat/${peer.fingerprint}")
+                } else {
+                    items(chatList) { conversation ->
+                        ConversationCard(conversation) {
+                            viewModel.selectPeer(conversation.peerFingerprint)
+                            navController.navigate("chat/${conversation.peerFingerprint}")
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AvailableDeviceItem(device: AvailableDevice, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .width(72.dp)
+            .clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier.size(56.dp),
+            contentAlignment = Alignment.BottomEnd
+        ) {
+            // Avatar Circle
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = device.name.take(2).uppercase(),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
+
+            // Online indicator dot
+            Box(
+                modifier = Modifier
+                    .size(14.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(2.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .background(SafeGreen)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        // Username
+        Text(
+            text = device.name,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        // Estimated Distance
+        val distance = remember(device.rssi) {
+            val rssi = device.rssi ?: return@remember "Available"
+            when {
+                rssi > -60 -> "12 m"
+                rssi > -80 -> "28 m"
+                else -> "45 m"
+            }
+        }
+
+        Text(
+            text = distance,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -168,7 +420,7 @@ private fun ConversationCard(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = conversation.peerName.take(2).uppercase(),
+                    text = conversation.peerName.replace("Device ", "").take(2).uppercase(),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onPrimary
                 )
@@ -179,11 +431,13 @@ private fun ConversationCard(
             Column(modifier = Modifier.weight(1f)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = conversation.peerName,
                         style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
@@ -192,53 +446,33 @@ private fun ConversationCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = conversation.lastMessage,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
 
-@Composable
-private fun PeerCard(name: String, fingerprint: String, onClick: () -> Unit) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-        shape = RoundedCornerShape(12.dp)
-    ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.tertiary),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = name.take(2).uppercase(),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onTertiary
-                )
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column {
-                Text(text = name, style = MaterialTheme.typography.titleMedium)
-                Text(
-                    text = "ID: ${fingerprint.take(8)}…",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = conversation.lastMessage,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    // Delivery ACK checkmark where available
+                    if (conversation.lastMessage.contains("[acknowledged]") || conversation.lastMessage.contains("[delivered]")) {
+                        Text(
+                            text = "✓✓",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SafeGreen,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             }
         }
     }
