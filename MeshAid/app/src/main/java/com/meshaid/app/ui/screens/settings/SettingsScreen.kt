@@ -54,7 +54,13 @@ fun SettingsScreen() {
     var messagesEnabled by remember { mutableStateOf(true) }
 
     // Connectivity Statuses
-    val btEnabled = remember { BluetoothAdapter.getDefaultAdapter()?.isEnabled == true }
+    val btEnabled = remember {
+        try {
+            BluetoothAdapter.getDefaultAdapter()?.isEnabled == true
+        } catch (e: SecurityException) {
+            false
+        }
+    }
     val gpsEnabled = remember {
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
         lm?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true

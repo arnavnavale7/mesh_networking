@@ -72,7 +72,13 @@ class BleTransport(
     override fun isAvailable(): Boolean = bluetoothAdapter != null
 
     @SuppressLint("MissingPermission")
-    override fun isEnabled(): Boolean = bluetoothAdapter?.isEnabled == true
+    override fun isEnabled(): Boolean {
+        return try {
+            bluetoothAdapter?.isEnabled == true
+        } catch (e: SecurityException) {
+            false
+        }
+    }
 
     override fun start() {
         if (isStarted) return

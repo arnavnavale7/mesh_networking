@@ -116,7 +116,11 @@ class HomeViewModel @Inject constructor(
         )
 
         val btAdapter = BluetoothAdapter.getDefaultAdapter()
-        val btEnabled = btAdapter?.isEnabled == true
+        val btEnabled = try {
+            btAdapter?.isEnabled == true
+        } catch (e: SecurityException) {
+            false
+        }
 
         val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
         val gpsEnabled = locationManager?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true
