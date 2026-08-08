@@ -1,7 +1,25 @@
+# IDE & Editors
 .idea/
 MeshAid/.idea/
-**/build/
 *.iml
-local.properties
+
+# Gradle & Build artifacts
 .gradle/
+build/
+**/build/
 *.class
+*.apk
+*.aab
+
+# Local configuration
+local.properties
+
+# Native build & captures
+.externalNativeBuild/
+.cxx/
+captures/
+
+# OS files
+.DS_Store
+Thumbs.db
+
