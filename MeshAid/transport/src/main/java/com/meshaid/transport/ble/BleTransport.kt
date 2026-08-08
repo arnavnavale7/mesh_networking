@@ -96,6 +96,17 @@ class BleTransport(
         // Start advertising so others can find us
         advertiser?.startAdvertising()
 
+        // Live-forward scanner discoveries to our own StateFlow so that
+        // PeersViewModel and MeshRouter always see real-time updates.
+        // Previously this was a stale snapshot copied once per duty-cycle
+        // *after* stopScanning() — causing peers to be invisible until the
+        // next cycle end.
+        scope.launch {
+            scanner?.discoveredPeers?.collect { peers ->
+                _discoveredPeers.value = peers
+            }
+        }
+
         // Start duty-cycled scanning
         startDutyCycledScanning()
     }
@@ -146,12 +157,7 @@ class BleTransport(
                 delay(scanDurationMs)
                 scanner?.stopScanning()
 
-                // Forward discovered peers
-                scanner?.discoveredPeers?.value?.let { peers ->
-                    _discoveredPeers.value = peers
-                }
-
-                // Pause phase
+                // Pause phase (live forwarding is handled by the collector in start())
                 delay(scanIntervalMs)
             }
         }
