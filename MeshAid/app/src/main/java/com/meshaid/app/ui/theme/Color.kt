@@ -23,10 +23,20 @@ val DarkSurface = Color(0xFF161B22)
 val DarkSurfaceVariant = Color(0xFF21262D)
 val DarkSurfaceElevated = Color(0xFF30363D)
 
+// --- Light theme surface colors ---
+val LightBackground = Color(0xFFF6F8FA)
+val LightSurface = Color(0xFFFFFFFF)
+val LightSurfaceVariant = Color(0xFFF1F3F5)
+val LightSurfaceElevated = Color(0xFFE9ECEF)
+
 // --- Text colors ---
 val TextPrimary = Color(0xFFF0F6FC)
 val TextSecondary = Color(0xFF8B949E)
 val TextTertiary = Color(0xFF6E7681)
+
+val LightTextPrimary = Color(0xFF212529)
+val LightTextSecondary = Color(0xFF495057)
+val LightTextTertiary = Color(0xFF868E96)
 
 // --- Status colors ---
 val SosRed = Color(0xFFFF1744)
@@ -38,3 +48,4 @@ val WarningAmber = Color(0xFFFFD600)
 val PeerConnected = Color(0xFF69F0AE)
 val PeerDiscovered = Color(0xFFFFD54F)
 val PeerLost = Color(0xFF757575)
+

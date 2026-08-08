@@ -2,34 +2,44 @@ package com.meshaid.app.ui.navigation
 
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Map
-import androidx.compose.material.icons.filled.People
-import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.meshaid.app.ui.screens.ai.EmergencyAiScreen
 import com.meshaid.app.ui.screens.chat.ChatListScreen
+import com.meshaid.app.ui.screens.chat.ChatScreen
+import com.meshaid.app.ui.screens.home.HomeScreen
 import com.meshaid.app.ui.screens.map.MapScreen
-import com.meshaid.app.ui.screens.peers.PeersScreen
+import com.meshaid.app.ui.screens.settings.SettingsScreen
 import com.meshaid.app.ui.screens.sos.SosScreen
-import com.meshaid.app.ui.theme.DarkSurface
-import com.meshaid.app.ui.theme.Orange60
-import com.meshaid.app.ui.theme.TextSecondary
 
 /**
  * Navigation routes for the bottom navigation bar.
@@ -39,38 +49,109 @@ sealed class Screen(
     val label: String,
     val icon: ImageVector
 ) {
-    data object Chat : Screen("chat", "Chat", Icons.Default.Chat)
-    data object Sos : Screen("sos", "SOS", Icons.Default.Warning)
+    data object Home : Screen("home", "Home", Icons.Default.Home)
     data object Map : Screen("map", "Map", Icons.Default.Map)
-    data object Peers : Screen("peers", "Peers", Icons.Default.People)
+    data object Messages : Screen("messages", "Messages", Icons.Default.Chat)
+    data object EmergencyAi : Screen("emergency_ai", "Emergency AI", Icons.Default.AutoAwesome)
 }
 
 private val bottomNavScreens = listOf(
-    Screen.Chat,
-    Screen.Sos,
+    Screen.Home,
     Screen.Map,
-    Screen.Peers
+    Screen.Messages,
+    Screen.EmergencyAi
 )
 
 /**
- * Main app scaffold with bottom navigation and content area.
+ * Main app scaffold with dynamic top bar and bottom navigation.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MeshAidNavigation() {
     val navController = rememberNavController()
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
+
+    val isPrimaryScreen = currentRoute in listOf("home", "map", "messages", "emergency_ai")
 
     Scaffold(
-        bottomBar = { MeshAidBottomBar(navController) }
+        topBar = {
+            if (currentRoute != null) {
+                val title = when {
+                    currentRoute == "home" -> "MeshAid Emergency Hub"
+                    currentRoute == "map" -> "Offline Map"
+                    currentRoute == "messages" -> "Messages"
+                    currentRoute == "emergency_ai" -> "Offline Assistant"
+                    currentRoute == "settings" -> "Settings"
+                    currentRoute == "sos" -> "SOS Emergency Beacon"
+                    currentRoute.startsWith("chat/") -> {
+                        val fp = currentRoute.substringAfter("chat/")
+                        "Device ${fp.take(6)}"
+                    }
+                    else -> "MeshAid"
+                }
+
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    navigationIcon = {
+                        if (!isPrimaryScreen) {
+                            IconButton(onClick = { navController.popBackStack() }) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back"
+                                )
+                            }
+                        }
+                    },
+                    actions = {
+                        if (isPrimaryScreen) {
+                            IconButton(onClick = { navController.navigate("settings") }) {
+                                Icon(
+                                    imageVector = Icons.Default.Settings,
+                                    contentDescription = "Settings"
+                                )
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        titleContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        navigationIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                )
+            }
+        },
+        bottomBar = {
+            if (isPrimaryScreen) {
+                MeshAidBottomBar(navController)
+            }
+        }
     ) { innerPadding ->
         NavHost(
             navController = navController,
-            startDestination = Screen.Chat.route,
+            startDestination = "home",
             modifier = Modifier.padding(innerPadding)
         ) {
-            composable(Screen.Chat.route) { ChatListScreen(navController) }
-            composable(Screen.Sos.route) { SosScreen() }
-            composable(Screen.Map.route) { MapScreen() }
-            composable(Screen.Peers.route) { PeersScreen() }
+            composable("home") { HomeScreen(navController) }
+            composable("map") { MapScreen() }
+            composable("messages") { ChatListScreen(navController) }
+            composable("emergency_ai") { EmergencyAiScreen() }
+            composable("settings") { SettingsScreen() }
+            composable("sos") { SosScreen() }
+            composable(
+                route = "chat/{peerFingerprint}",
+                arguments = listOf(navArgument("peerFingerprint") { type = NavType.StringType })
+            ) { backStackEntry ->
+                val peerFingerprint = backStackEntry.arguments?.getString("peerFingerprint") ?: ""
+                ChatScreen(peerFingerprint = peerFingerprint)
+            }
         }
     }
 }
@@ -81,7 +162,7 @@ private fun MeshAidBottomBar(navController: NavHostController) {
     val currentDestination = navBackStackEntry?.destination
 
     NavigationBar(
-        containerColor = DarkSurface
+        containerColor = MaterialTheme.colorScheme.surface
     ) {
         bottomNavScreens.forEach { screen ->
             val selected = currentDestination?.hierarchy?.any { it.route == screen.route } == true
@@ -105,11 +186,11 @@ private fun MeshAidBottomBar(navController: NavHostController) {
                     }
                 },
                 colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = Orange60,
-                    selectedTextColor = Orange60,
-                    unselectedIconColor = TextSecondary,
-                    unselectedTextColor = TextSecondary,
-                    indicatorColor = DarkSurface
+                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    indicatorColor = MaterialTheme.colorScheme.surfaceVariant
                 )
             )
         }

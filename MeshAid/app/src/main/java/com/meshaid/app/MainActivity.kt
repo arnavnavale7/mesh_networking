@@ -14,10 +14,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
+import com.meshaid.app.ui.theme.ThemeManager
+import com.meshaid.app.ui.theme.MeshAidTheme
+import com.meshaid.app.ui.theme.AppTheme
 import com.meshaid.app.ui.navigation.MeshAidNavigation
 import com.meshaid.app.ui.screens.onboarding.OnboardingScreen
-import com.meshaid.app.ui.theme.MeshAidTheme
 import com.meshaid.mesh.routing.MeshRouter
 import com.meshaid.mesh.service.MeshService
 import com.meshaid.transport.api.Transport
@@ -45,8 +48,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        ThemeManager.init(applicationContext)
+
         setContent {
-            MeshAidTheme {
+            val selectedTheme by ThemeManager.theme.collectAsState()
+            MeshAidTheme(theme = selectedTheme) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     MeshAidApp(
                         isFirstLaunch = isFirstLaunch(),

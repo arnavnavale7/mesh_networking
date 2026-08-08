@@ -1,41 +1,24 @@
 package com.meshaid.app.ui.screens.chat
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
-import com.meshaid.app.ui.theme.DarkSurfaceElevated
-import com.meshaid.app.ui.theme.DarkSurfaceVariant
 import com.meshaid.app.ui.theme.Orange60
+import com.meshaid.app.ui.theme.SosRed
+import com.meshaid.app.ui.theme.SafeGreen
 import com.meshaid.app.ui.theme.TextSecondary
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -70,28 +53,30 @@ fun ChatScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(DarkSurfaceVariant)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
                 .padding(16.dp)
         ) {
             Column {
                 Text(
                     text = "Device ${peerFingerprint.take(6)}",
                     style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = "ID: ${peerFingerprint.take(12)}…",
+                    text = "ID: ${peerFingerprint.take(12)}… • Connected via BLE",
                     style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
                 )
             }
         }
 
-        // Messages
+        // Messages List
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .weight(1f)
+                .fillMaxWidth()
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -108,7 +93,7 @@ fun ChatScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(DarkSurfaceVariant)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
                 .padding(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -118,7 +103,11 @@ fun ChatScreen(
                 modifier = Modifier.weight(1f),
                 placeholder = { Text("Type a message…") },
                 maxLines = 3,
-                shape = RoundedCornerShape(24.dp)
+                shape = RoundedCornerShape(24.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                )
             )
 
             IconButton(
@@ -132,7 +121,7 @@ fun ChatScreen(
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Send,
                     contentDescription = "Send",
-                    tint = if (inputText.isNotBlank()) Orange60 else TextSecondary
+                    tint = if (inputText.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
                 )
             }
         }
@@ -142,11 +131,33 @@ fun ChatScreen(
 @Composable
 private fun MessageBubble(message: ChatMessage) {
     val alignment = if (message.isMine) Alignment.End else Alignment.Start
-    val backgroundColor = if (message.isMine) Orange60.copy(alpha = 0.15f) else DarkSurfaceElevated
+    val backgroundColor = if (message.isMine) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.secondaryContainer
+    }
+    val contentColor = if (message.isMine) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    }
+
     val shape = if (message.isMine) {
         RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp)
     } else {
         RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp)
+    }
+
+    // Determine visual states for demonstration
+    val textLower = message.text.lowercase()
+    val deliveryState = when {
+        !message.isMine -> ""
+        textLower.contains("[failed]") -> "FAILED"
+        textLower.contains("[pending]") -> "PENDING"
+        textLower.contains("[sending]") -> "SENDING"
+        textLower.contains("[relaying]") -> "RELAYING"
+        message.isAcknowledged -> "DELIVERED"
+        else -> "RELAYING" // default state in offline mesh
     }
 
     Column(
@@ -163,14 +174,50 @@ private fun MessageBubble(message: ChatMessage) {
                 Text(
                     text = message.text,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = contentColor
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = formatTime(message.timestamp),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = formatTime(message.timestamp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = contentColor.copy(alpha = 0.7f)
+                    )
+
+                    if (deliveryState.isNotEmpty()) {
+                        Text(
+                            text = "•",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = contentColor.copy(alpha = 0.7f)
+                        )
+
+                        val stateColor = when (deliveryState) {
+                            "FAILED" -> SosRed
+                            "DELIVERED" -> SafeGreen
+                            "RELAYING" -> Orange60
+                            else -> contentColor.copy(alpha = 0.7f)
+                        }
+
+                        val stateLabel = when (deliveryState) {
+                            "FAILED" -> "⚠ Failed"
+                            "PENDING" -> "⏳ Pending"
+                            "SENDING" -> "📤 Sending..."
+                            "RELAYING" -> "🔁 Relaying"
+                            "DELIVERED" -> "✓✓ Delivered"
+                            else -> ""
+                        }
+
+                        Text(
+                            text = stateLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = stateColor
+                        )
+                    }
+                }
             }
         }
     }
