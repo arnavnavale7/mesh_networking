@@ -97,6 +97,22 @@ class MeshService : Service() {
     private fun startMesh() {
         Log.d(TAG, "Starting mesh relay")
 
+        // Pull injected dependencies from the bridge set by MainActivity.
+        // MeshService is not yet a Hilt @AndroidEntryPoint, so dependencies are
+        // passed via MeshServiceBridge (both fields are @Volatile).
+        val bridgeTransports = MeshServiceBridge.transports
+        val bridgeRouter     = MeshServiceBridge.meshRouter
+
+        if (bridgeTransports.isNotEmpty()) {
+            transports = bridgeTransports
+        }
+        if (bridgeRouter != null) {
+            meshRouter = bridgeRouter
+        }
+
+
+        Log.d(TAG, "Bridge transports: ${transports.size}, router: ${meshRouter != null}")
+
         // Start as foreground service with persistent notification
         val notification = buildNotification("Mesh relay active", "Scanning for nearby devices…")
         startForeground(
@@ -106,17 +122,24 @@ class MeshService : Service() {
         )
 
         // Start all transports
+        if (transports.isEmpty()) {
+            Log.e(TAG, "No transports available — BLE/Wi-Fi advertising and scanning will NOT start")
+        }
         for (transport in transports) {
             if (transport.isAvailable() && transport.isEnabled()) {
                 transport.start()
                 Log.d(TAG, "Started transport: ${transport.type}")
             } else {
-                Log.w(TAG, "Transport ${transport.type} not available or not enabled")
+                Log.w(TAG, "Transport ${transport.type} not available or not enabled " +
+                    "(available=${transport.isAvailable()}, enabled=${transport.isEnabled()})")
             }
         }
 
         // Start the mesh router
         meshRouter?.start()
+        if (meshRouter == null) {
+            Log.e(TAG, "MeshRouter is null — peer message routing disabled")
+        }
 
         // Start battery monitoring for duty cycle adaptation
         startBatteryMonitoring()
