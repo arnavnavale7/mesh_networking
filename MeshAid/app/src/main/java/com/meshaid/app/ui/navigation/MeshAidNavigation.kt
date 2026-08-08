@@ -43,6 +43,20 @@ import com.meshaid.app.ui.screens.map.MapScreen
 import com.meshaid.app.ui.screens.settings.SettingsScreen
 import com.meshaid.app.ui.screens.sos.SosScreen
 
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+
 /**
  * Navigation routes for the bottom navigation bar.
  */
@@ -74,60 +88,123 @@ fun MeshAidNavigation() {
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
 
+    var isSearchActive by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+
+    LaunchedEffect(currentRoute) {
+        if (currentRoute != "messages") {
+            isSearchActive = false
+            searchQuery = ""
+        }
+    }
+
     val isPrimaryScreen = currentRoute in listOf("home", "map", "messages", "emergency_ai")
 
     Scaffold(
         topBar = {
             if (currentRoute != null) {
-                val title = when {
-                    currentRoute == "home" -> "MeshAid Emergency Hub"
-                    currentRoute == "map" -> "Offline Map"
-                    currentRoute == "messages" -> "Messages"
-                    currentRoute == "emergency_ai" -> "Offline Assistant"
-                    currentRoute == "settings" -> "Settings"
-                    currentRoute == "sos" -> "SOS Emergency Beacon"
-                    currentRoute.startsWith("chat/") -> {
-                        val fp = currentRoute.substringAfter("chat/")
-                        "Device ${fp.take(6)}"
-                    }
-                    else -> "MeshAid"
-                }
-
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    },
-                    navigationIcon = {
-                        if (!isPrimaryScreen) {
-                            IconButton(onClick = { navController.popBackStack() }) {
+                if (currentRoute == "messages" && isSearchActive) {
+                    TopAppBar(
+                        title = {
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                placeholder = { Text("Search people or messages") },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp),
+                                singleLine = true,
+                                shape = RoundedCornerShape(24.dp),
+                                trailingIcon = {
+                                    if (searchQuery.isNotEmpty()) {
+                                        IconButton(onClick = { searchQuery = "" }) {
+                                            Icon(
+                                                imageVector = Icons.Default.Clear,
+                                                contentDescription = "Clear search"
+                                            )
+                                        }
+                                    }
+                                },
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = Color.Transparent,
+                                    unfocusedBorderColor = Color.Transparent
+                                )
+                            )
+                        },
+                        navigationIcon = {
+                            IconButton(onClick = {
+                                isSearchActive = false
+                                searchQuery = ""
+                            }) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                     contentDescription = "Back"
                                 )
                             }
-                        }
-                    },
-                    actions = {
-                        if (isPrimaryScreen) {
-                            IconButton(onClick = { navController.navigate("settings") }) {
-                                Icon(
-                                    imageVector = Icons.Default.Settings,
-                                    contentDescription = "Settings"
-                                )
-                            }
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        titleContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        navigationIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                        )
                     )
-                )
+                } else {
+                    val title = when {
+                        currentRoute == "home" -> "MeshAid Emergency Hub"
+                        currentRoute == "map" -> "Offline Map"
+                        currentRoute == "messages" -> "Messages"
+                        currentRoute == "emergency_ai" -> "Offline Assistant"
+                        currentRoute == "settings" -> "Settings"
+                        currentRoute == "sos" -> "SOS Emergency Beacon"
+                        currentRoute.startsWith("chat/") -> {
+                            val fp = currentRoute.substringAfter("chat/")
+                            "Device ${fp.take(6)}"
+                        }
+                        else -> "MeshAid"
+                    }
+
+                    TopAppBar(
+                        title = {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        },
+                        navigationIcon = {
+                            if (!isPrimaryScreen) {
+                                IconButton(onClick = { navController.popBackStack() }) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = "Back"
+                                    )
+                                }
+                            }
+                        },
+                        actions = {
+                            if (currentRoute == "messages") {
+                                IconButton(onClick = { isSearchActive = true }) {
+                                    Icon(
+                                        imageVector = Icons.Default.Search,
+                                        contentDescription = "Search messages and people"
+                                    )
+                                }
+                            }
+                            if (isPrimaryScreen) {
+                                IconButton(onClick = { navController.navigate("settings") }) {
+                                    Icon(
+                                        imageVector = Icons.Default.Settings,
+                                        contentDescription = "Settings"
+                                    )
+                                }
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            titleContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            navigationIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    )
+                }
             }
         },
         bottomBar = {
@@ -143,7 +220,13 @@ fun MeshAidNavigation() {
         ) {
             composable("home") { HomeScreen(navController) }
             composable("map") { MapScreen() }
-            composable("messages") { ChatListScreen(navController) }
+            composable("messages") {
+                ChatListScreen(
+                    navController = navController,
+                    searchQuery = searchQuery,
+                    isSearchActive = isSearchActive
+                )
+            }
             composable("emergency_ai") { EmergencyAiScreen() }
             composable("settings") { SettingsScreen() }
             composable("sos") { SosScreen() }

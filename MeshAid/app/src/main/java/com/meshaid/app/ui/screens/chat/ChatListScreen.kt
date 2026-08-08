@@ -9,9 +9,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -44,6 +43,8 @@ data class AvailableDevice(
 @Composable
 fun ChatListScreen(
     navController: NavController,
+    searchQuery: String,
+    isSearchActive: Boolean,
     viewModel: ChatViewModel = hiltViewModel(),
     peersViewModel: PeersViewModel = hiltViewModel(),
     homeViewModel: HomeViewModel = hiltViewModel()
@@ -52,9 +53,6 @@ fun ChatListScreen(
     val knownPeers by viewModel.knownPeers.collectAsState()
     val nearbyPeers by peersViewModel.nearbyPeers.collectAsState()
     val telemetry by homeViewModel.telemetry.collectAsState()
-
-    var isSearchActive by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
 
     // Map discovered nearby peers to their solved identity fingerprint in database
     val availableDevices = remember(nearbyPeers, knownPeers) {
@@ -90,73 +88,11 @@ fun ChatListScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // 1. TOP APP BAR (Normal vs Search Mode)
-        if (isSearchActive) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = {
-                        isSearchActive = false
-                        searchQuery = ""
-                    }
-                ) {
-                    Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Exit Search")
-                }
-
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search messages or people...") },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    shape = RoundedCornerShape(24.dp),
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(imageVector = Icons.Default.Clear, contentDescription = "Clear search")
-                            }
-                        }
-                    },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outline
-                    )
-                )
-            }
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Messages",
-                    style = MaterialTheme.typography.headlineLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-
-                IconButton(onClick = { isSearchActive = true }) {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = "Search",
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-            }
-        }
-
-        // 2. NETWORK TELEMETRY STATUS BAR
+        // 1. NETWORK TELEMETRY STATUS BAR
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -191,9 +127,9 @@ fun ChatListScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(4.dp))
 
-        // 3. RESULTS PANELS
+        // 2. RESULTS AND SECTIONS PANELS
         if (isSearchActive && filteredAvailable.isEmpty() && filteredChats.isEmpty()) {
             // Search Empty State
             Box(
@@ -228,7 +164,7 @@ fun ChatListScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 contentPadding = PaddingValues(bottom = 16.dp)
             ) {
-                // A. AVAILABLE DEVICES ROW (Only show in normal mode, or if filtering has results)
+                // A. AVAILABLE DEVICES SECTION (Always visible header in normal mode, or if filtering has results)
                 if (!isSearchActive || filteredAvailable.isNotEmpty()) {
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -239,23 +175,37 @@ fun ChatListScreen(
                                 color = MaterialTheme.colorScheme.primary
                             )
 
-                            if (availableDevices.isEmpty()) {
+                            val listToRender = if (isSearchActive) filteredAvailable else availableDevices
+
+                            if (listToRender.isEmpty()) {
+                                // Compact Empty State
                                 Card(
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
-                                    Column(modifier = Modifier.padding(12.dp)) {
-                                        Text(
-                                            text = "NO NEARBY DEVICES",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Bold
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Bluetooth,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                        Text(
-                                            text = "Turn on Bluetooth to discover nearby MeshAid users.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column {
+                                            Text(
+                                                text = "No nearby devices",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = "Turn on Bluetooth to discover nearby MeshAid users.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
                                 }
                             } else {
@@ -263,7 +213,7 @@ fun ChatListScreen(
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     contentPadding = PaddingValues(vertical = 4.dp)
                                 ) {
-                                    items(filteredAvailable) { device ->
+                                    items(listToRender) { device ->
                                         AvailableDeviceItem(device) {
                                             viewModel.selectPeer(device.fingerprint)
                                             navController.navigate("chat/${device.fingerprint}")
@@ -275,44 +225,63 @@ fun ChatListScreen(
                     }
                 }
 
-                // B. RECENT CHATS LIST
+                // Divider line between sections
                 item {
-                    Text(
-                        text = "RECENT CHATS",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
 
-                val chatList = if (isSearchActive) filteredChats else conversations
-
-                if (chatList.isEmpty()) {
+                // B. RECENT CHATS SECTION (Always visible header in normal mode, or if filtering has results)
+                if (!isSearchActive || filteredChats.isNotEmpty()) {
                     item {
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Text(
-                                    text = "NO RECENT CHATS",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "Start a conversation with someone nearby.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                        Text(
+                            text = "RECENT CHATS",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    val chatList = if (isSearchActive) filteredChats else conversations
+
+                    if (chatList.isEmpty()) {
+                        item {
+                            // Compact Empty State
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Chat,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column {
+                                        Text(
+                                            text = "No recent chats",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Start a conversation with someone nearby.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
                             }
                         }
-                    }
-                } else {
-                    items(chatList) { conversation ->
-                        ConversationCard(conversation) {
-                            viewModel.selectPeer(conversation.peerFingerprint)
-                            navController.navigate("chat/${conversation.peerFingerprint}")
+                    } else {
+                        items(chatList) { conversation ->
+                            ConversationCard(conversation) {
+                                viewModel.selectPeer(conversation.peerFingerprint)
+                                navController.navigate("chat/${conversation.peerFingerprint}")
+                            }
                         }
                     }
                 }
@@ -377,18 +346,13 @@ private fun AvailableDeviceItem(device: AvailableDevice, onClick: () -> Unit) {
             overflow = TextOverflow.Ellipsis
         )
 
-        // Estimated Distance
-        val distance = remember(device.rssi) {
-            val rssi = device.rssi ?: return@remember "Available"
-            when {
-                rssi > -60 -> "12 m"
-                rssi > -80 -> "28 m"
-                else -> "45 m"
-            }
+        // RSSI Signal Strength - Real RSSI representation only (no fabricated distances)
+        val signal = remember(device.rssi) {
+            if (device.rssi != null) "${device.rssi} dBm" else "Available"
         }
 
         Text(
-            text = distance,
+            text = signal,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
