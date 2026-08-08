@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ServiceInfo
 import android.os.BatteryManager
 import android.os.IBinder
 import android.os.PowerManager
@@ -98,7 +99,11 @@ class MeshService : Service() {
 
         // Start as foreground service with persistent notification
         val notification = buildNotification("Mesh relay active", "Scanning for nearby devices…")
-        startForeground(Constants.FOREGROUND_NOTIFICATION_ID, notification)
+        startForeground(
+            Constants.FOREGROUND_NOTIFICATION_ID,
+            notification,
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        )
 
         // Start all transports
         for (transport in transports) {
