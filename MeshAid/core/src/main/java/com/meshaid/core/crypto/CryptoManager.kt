@@ -180,7 +180,7 @@ class CryptoManager {
     }
 
     private fun requireKeyPair(): KeyPair =
-        keyPair ?: throw IllegalStateException(
-            "No keypair loaded. Call generateKeyPair() or restoreKeyPair() first."
-        )
+        keyPair ?: synchronized(this) {
+            keyPair ?: generateKeyPair()
+        }
 }
