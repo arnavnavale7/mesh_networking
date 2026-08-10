@@ -11,6 +11,8 @@ import com.meshaid.core.util.Constants
 import com.meshaid.transport.api.TransportConnection
 import kotlinx.coroutines.launch
 import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.decodeFromByteArray
+import kotlinx.serialization.encodeToByteArray
 import kotlinx.serialization.protobuf.ProtoBuf
 
 /**
@@ -234,5 +236,24 @@ class SyncEngine(
             payload = envelope.payload,
             deliveredLocally = deliveredLocally
         )
+    }
+
+    /**
+     * Serialize a MessageEnvelope to bytes for direct wire transfer.
+     * Used by MeshRouter for direct-send to connected peers outside
+     * of the full sync protocol.
+     */
+    @OptIn(ExperimentalSerializationApi::class)
+    fun serializeEnvelope(envelope: MessageEnvelope): ByteArray {
+        return ProtoBuf.encodeToByteArray(MessageEnvelope.serializer(), envelope)
+    }
+
+    /**
+     * Deserialize bytes back to a MessageEnvelope.
+     * Used by MeshRouter for processing directly-received messages.
+     */
+    @OptIn(ExperimentalSerializationApi::class)
+    fun deserializeEnvelope(data: ByteArray): MessageEnvelope {
+        return ProtoBuf.decodeFromByteArray(MessageEnvelope.serializer(), data)
     }
 }
