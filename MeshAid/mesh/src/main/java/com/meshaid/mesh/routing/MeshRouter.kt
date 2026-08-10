@@ -18,12 +18,17 @@ import com.meshaid.mesh.sync.SyncEngine
 import com.meshaid.transport.api.Transport
 import com.meshaid.transport.api.TransportConnection
 import com.meshaid.transport.api.TransportPeer
+import com.meshaid.transport.ble.BleTransport
+import com.meshaid.transport.ble.PeerIdentifiedEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -34,6 +39,11 @@ import kotlinx.coroutines.sync.withLock
  * Coordinates BLE and Wi-Fi Direct transports, processes incoming and outgoing message flows,
  * handles cryptographic signature verification, enforces de-duplication checks, triggers
  * synchronization routines on new peer discoveries, and forwards SOS/emergency broadcasts.
+ *
+ * Phase 2 additions:
+ * - Direct send: messages to currently-connected peers are sent immediately
+ * - Identity-aware peer tracking: listens for BleTransport identity exchange events
+ * - Delivery status tracking: tracks message states (QUEUED → SENT → DELIVERED → ACK)
  */
 class MeshRouter(
     private val messageDao: MessageDao,
@@ -62,6 +72,20 @@ class MeshRouter(
     private val _sosBeacons = MutableSharedFlow<MessageEnvelope>(extraBufferCapacity = 16)
     val sosBeacons: SharedFlow<MessageEnvelope> = _sosBeacons.asSharedFlow()
 
+    // --- Phase 2: Delivery status tracking ---
+
+    /** Emitted when a message's delivery status changes */
+    private val _deliveryUpdates = MutableSharedFlow<DeliveryStatusUpdate>(extraBufferCapacity = 64)
+    val deliveryUpdates: SharedFlow<DeliveryStatusUpdate> = _deliveryUpdates.asSharedFlow()
+
+    /** Map of message ID → current delivery status */
+    private val _messageStatuses = MutableStateFlow<Map<String, DeliveryStatus>>(emptyMap())
+    val messageStatuses: StateFlow<Map<String, DeliveryStatus>> = _messageStatuses.asStateFlow()
+
+    /** Get the BleTransport instance if available (for connection pool access) */
+    private val bleTransport: BleTransport?
+        get() = transports.filterIsInstance<BleTransport>().firstOrNull()
+
     /**
      * Start the router — begin listening for peer discoveries and
      * incoming connections on all transports.
@@ -87,6 +111,15 @@ class MeshRouter(
             }
         }
 
+        // Phase 2: Listen for identity exchange completions on BleTransport
+        bleTransport?.let { ble ->
+            scope.launch {
+                ble.onPeerIdentified.collect { event ->
+                    handlePeerIdentified(event)
+                }
+            }
+        }
+
         Log.d(TAG, "Mesh router started with ${transports.size} transports")
     }
 
@@ -97,6 +130,7 @@ class MeshRouter(
     /**
      * Create and enqueue a new outgoing message.
      * Signs the message and stores it for forwarding on next peer encounter.
+     * If the destination peer has an active BLE connection, sends immediately.
      *
      * @param messageType Type of message (CHAT, SOS, BULLETIN, etc.)
      * @param payload Message content bytes
@@ -140,10 +174,120 @@ class MeshRouter(
         // Mark as seen so we don't re-process it
         seenMessageDao.markSeen(SeenMessageEntity(envelope.id))
 
+        // Track delivery status
+        updateDeliveryStatus(envelope.id, DeliveryStatus.QUEUED)
+
         Log.d(TAG, "Created ${messageType.name} message: ${envelope.id.take(8)}… " +
             "dest=${destination?.take(8) ?: "broadcast"}")
 
+        // Phase 2: Try to send directly if destination has an active connection
+        if (destination != null) {
+            val sentDirectly = trySendDirect(envelope, destination)
+            if (sentDirectly) {
+                updateDeliveryStatus(envelope.id, DeliveryStatus.SENT)
+                Log.d(TAG, "Message ${envelope.id.take(8)} sent directly to $destination")
+            }
+        } else {
+            // Broadcast: try to send to ALL connected peers
+            trySendBroadcast(envelope)
+            updateDeliveryStatus(envelope.id, DeliveryStatus.SENT)
+        }
+
         return envelope
+    }
+
+    /**
+     * Try to send a message directly to a connected peer via the BLE connection pool.
+     * Returns true if the message was sent successfully.
+     */
+    private suspend fun trySendDirect(
+        envelope: MessageEnvelope,
+        destinationFingerprint: String
+    ): Boolean {
+        val ble = bleTransport ?: return false
+
+        // Find the peer address for this fingerprint
+        val activeConnections = ble.getActiveConnections()
+        for ((address, connection) in activeConnections) {
+            val peerFingerprint = ble.getVerifiedFingerprint(address)
+            if (peerFingerprint == destinationFingerprint) {
+                return try {
+                    val serialized = syncEngine.serializeEnvelope(envelope)
+                    val framed = frameMessage(serialized)
+                    connection.send(framed)
+                    true
+                } catch (e: Exception) {
+                    Log.w(TAG, "Direct send failed to $address: ${e.message}")
+                    false
+                }
+            }
+        }
+        return false
+    }
+
+    /**
+     * Broadcast a message to all connected peers.
+     */
+    private suspend fun trySendBroadcast(envelope: MessageEnvelope) {
+        val ble = bleTransport ?: return
+        val activeConnections = ble.getActiveConnections()
+
+        for ((address, connection) in activeConnections) {
+            try {
+                val serialized = syncEngine.serializeEnvelope(envelope)
+                val framed = frameMessage(serialized)
+                connection.send(framed)
+                Log.d(TAG, "Broadcast message ${envelope.id.take(8)} to $address")
+            } catch (e: Exception) {
+                Log.w(TAG, "Broadcast send failed to $address: ${e.message}")
+            }
+        }
+    }
+
+    /**
+     * Handle a newly verified peer from identity exchange.
+     * Updates the peer database with verified identity and triggers sync.
+     */
+    private fun handlePeerIdentified(event: PeerIdentifiedEvent) {
+        scope.launch {
+            Log.d(TAG, "Peer identified: ${event.displayName} (${event.fingerprint.take(8)}) " +
+                "at ${event.peerAddress}")
+
+            // Update peer database with verified identity
+            val existing = peerDao.getByFingerprint(event.fingerprint)
+            if (existing != null) {
+                peerDao.updateLastSeen(event.fingerprint, System.currentTimeMillis())
+                if (existing.displayName != event.displayName) {
+                    // Update display name if it changed
+                    peerDao.upsert(existing.copy(
+                        displayName = event.displayName,
+                        lastSeenAt = System.currentTimeMillis()
+                    ))
+                }
+            } else {
+                peerDao.upsert(
+                    PeerEntity(
+                        fingerprint = event.fingerprint,
+                        displayName = event.displayName,
+                        publicKey = event.publicKey,
+                        connectionType = "BLE",
+                        lastSeenAt = System.currentTimeMillis()
+                    )
+                )
+            }
+
+            // Trigger sync with the newly identified peer
+            try {
+                val exchanged = syncEngine.performSync(event.connection) { envelope ->
+                    processReceivedMessage(envelope, event.connection.peer)
+                }
+                if (exchanged > 0) {
+                    Log.d(TAG, "Post-identity sync with ${event.displayName}: $exchanged messages")
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Post-identity sync failed: ${e.message}")
+            }
+        }
     }
 
     /**
@@ -164,6 +308,11 @@ class MeshRouter(
                 val connection = transport.connect(peer)
 
                 try {
+                    // Phase 2: perform identity exchange for BLE connections
+                    if (transport is BleTransport) {
+                        transport.handleIncomingWithIdentity(connection)
+                    }
+
                     val exchanged = syncEngine.performSync(connection) { envelope ->
                         processReceivedMessage(envelope, peer)
                     }
@@ -172,7 +321,10 @@ class MeshRouter(
                         Log.d(TAG, "Sync complete with ${peer.address}: $exchanged messages")
                     }
                 } finally {
-                    connection.close()
+                    // Don't close pooled connections — they stay alive for direct messaging
+                    if (transport !is BleTransport) {
+                        connection.close()
+                    }
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Sync failed with ${peer.address}: ${e.message}")
@@ -199,9 +351,8 @@ class MeshRouter(
                 Log.d(TAG, "Incoming sync complete: $exchanged messages")
             } catch (e: Exception) {
                 Log.w(TAG, "Incoming sync failed: ${e.message}")
-            } finally {
-                connection.close()
             }
+            // Don't close — connection pool manages lifecycle
         }
     }
 
@@ -252,6 +403,13 @@ class MeshRouter(
             // Generate ACK for direct messages
             if (isForMe && envelope.messageType == MessageType.CHAT) {
                 generateAck(envelope)
+            }
+
+            // Handle incoming ACKs — update delivery status of original message
+            if (isForMe && envelope.messageType == MessageType.ACK) {
+                val originalMessageId = envelope.payload.decodeToString()
+                updateDeliveryStatus(originalMessageId, DeliveryStatus.ACKNOWLEDGED)
+                Log.d(TAG, "ACK received for message ${originalMessageId.take(8)}")
             }
 
             Log.d(TAG, "Delivered ${envelope.messageType.name} to local: ${envelope.id.take(8)}")
@@ -319,4 +477,49 @@ class MeshRouter(
             )
         }
     }
+
+    /**
+     * Frame a serialized message with the MESSAGE type byte prefix.
+     */
+    private fun frameMessage(serialized: ByteArray): ByteArray {
+        val framed = ByteArray(1 + serialized.size)
+        framed[0] = 0x03 // FrameType.MESSAGE
+        System.arraycopy(serialized, 0, framed, 1, serialized.size)
+        return framed
+    }
+
+    /**
+     * Update the delivery status of a message and emit an event.
+     */
+    private fun updateDeliveryStatus(messageId: String, status: DeliveryStatus) {
+        val current = _messageStatuses.value.toMutableMap()
+        current[messageId] = status
+        _messageStatuses.value = current
+
+        _deliveryUpdates.tryEmit(DeliveryStatusUpdate(messageId, status))
+    }
 }
+
+/**
+ * Delivery status of an outgoing message.
+ */
+enum class DeliveryStatus {
+    /** Message created and stored in local queue */
+    QUEUED,
+    /** Message sent to at least one peer over BLE */
+    SENT,
+    /** Message delivered to the destination device (inferred from ACK) */
+    DELIVERED,
+    /** Explicit ACK received from the destination */
+    ACKNOWLEDGED,
+    /** Send failed (connection dropped, etc.) */
+    FAILED
+}
+
+/**
+ * Event emitted when a message's delivery status changes.
+ */
+data class DeliveryStatusUpdate(
+    val messageId: String,
+    val status: DeliveryStatus
+)
