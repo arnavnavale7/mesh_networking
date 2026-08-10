@@ -73,15 +73,20 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startMeshService() {
-        val serviceIntent = MeshService.startIntent(this)
+        try {
+            val serviceIntent = MeshService.startIntent(this)
 
-        // Set up the service with our injected dependencies
-        // In a full implementation, the service would use Hilt injection too
-        // For MVP, we pass them through a companion object pattern
-        MeshServiceBridge.meshRouter = meshRouter
-        MeshServiceBridge.transports = transports
+            MeshServiceBridge.meshRouter = meshRouter
+            MeshServiceBridge.transports = transports
 
-        startForegroundService(serviceIntent)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                startForegroundService(serviceIntent)
+            } else {
+                startService(serviceIntent)
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("MainActivity", "Failed to start MeshService: ${e.message}", e)
+        }
     }
 
     private fun isFirstLaunch(): Boolean {

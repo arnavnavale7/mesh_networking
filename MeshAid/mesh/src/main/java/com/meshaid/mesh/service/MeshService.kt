@@ -115,11 +115,26 @@ class MeshService : Service() {
 
         // Start as foreground service with persistent notification
         val notification = buildNotification("Mesh relay active", "Scanning for nearby devices…")
-        startForeground(
-            Constants.FOREGROUND_NOTIFICATION_ID,
-            notification,
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-        )
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                startForeground(
+                    Constants.FOREGROUND_NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+                )
+            } else {
+                startForeground(Constants.FOREGROUND_NOTIFICATION_ID, notification)
+            }
+        } catch (e: SecurityException) {
+            Log.e(TAG, "SecurityException on startForeground connectedDevice type: ${e.message}")
+            try {
+                startForeground(Constants.FOREGROUND_NOTIFICATION_ID, notification)
+            } catch (e2: Exception) {
+                Log.e(TAG, "Fallback startForeground failed: ${e2.message}")
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to start foreground service: ${e.message}")
+        }
 
         // Start all transports
         if (transports.isEmpty()) {
