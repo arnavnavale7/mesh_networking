@@ -23,6 +23,7 @@ import com.meshaid.app.ui.navigation.MeshAidNavigation
 import com.meshaid.app.ui.screens.onboarding.OnboardingScreen
 import com.meshaid.mesh.routing.MeshRouter
 import com.meshaid.mesh.service.MeshService
+import com.meshaid.mesh.service.MeshServiceBridge
 import com.meshaid.transport.api.Transport
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -94,15 +95,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/**
- * Bridge for passing dependencies to the MeshService.
- * In a full implementation, the service would use Hilt's @AndroidEntryPoint.
- * This is a pragmatic MVP approach.
- */
-object MeshServiceBridge {
-    var meshRouter: MeshRouter? = null
-    var transports: List<Transport> = emptyList()
-}
 
 @Composable
 fun MeshAidApp(

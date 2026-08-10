@@ -12,14 +12,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.meshaid.app.ui.theme.Orange60
 import com.meshaid.app.ui.theme.SosRed
 import com.meshaid.app.ui.theme.SafeGreen
-import com.meshaid.app.ui.theme.TextSecondary
+import com.meshaid.mesh.routing.DeliveryStatus
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -32,6 +31,14 @@ fun ChatScreen(
     val messages by viewModel.chatMessages.collectAsState()
     var inputText by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
+    val knownPeers by viewModel.knownPeers.collectAsState()
+
+    // Resolve display name from peer database
+    val peerDisplayName = remember(knownPeers, peerFingerprint) {
+        knownPeers.firstOrNull { it.fingerprint == peerFingerprint }
+            ?.displayName
+            ?: "Device ${peerFingerprint.take(6)}"
+    }
 
     LaunchedEffect(peerFingerprint) {
         viewModel.selectPeer(peerFingerprint)
@@ -58,7 +65,7 @@ fun ChatScreen(
         ) {
             Column {
                 Text(
-                    text = "Device ${peerFingerprint.take(6)}",
+                    text = peerDisplayName,
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -148,18 +155,6 @@ private fun MessageBubble(message: ChatMessage) {
         RoundedCornerShape(16.dp, 16.dp, 16.dp, 4.dp)
     }
 
-    // Determine visual states for demonstration
-    val textLower = message.text.lowercase()
-    val deliveryState = when {
-        !message.isMine -> ""
-        textLower.contains("[failed]") -> "FAILED"
-        textLower.contains("[pending]") -> "PENDING"
-        textLower.contains("[sending]") -> "SENDING"
-        textLower.contains("[relaying]") -> "RELAYING"
-        message.isAcknowledged -> "DELIVERED"
-        else -> "RELAYING" // default state in offline mesh
-    }
-
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = alignment
@@ -187,27 +182,20 @@ private fun MessageBubble(message: ChatMessage) {
                         color = contentColor.copy(alpha = 0.7f)
                     )
 
-                    if (deliveryState.isNotEmpty()) {
+                    // Show delivery status for sent messages only
+                    if (message.isMine) {
                         Text(
                             text = "•",
                             style = MaterialTheme.typography.labelSmall,
                             color = contentColor.copy(alpha = 0.7f)
                         )
 
-                        val stateColor = when (deliveryState) {
-                            "FAILED" -> SosRed
-                            "DELIVERED" -> SafeGreen
-                            "RELAYING" -> Orange60
-                            else -> contentColor.copy(alpha = 0.7f)
-                        }
-
-                        val stateLabel = when (deliveryState) {
-                            "FAILED" -> "⚠ Failed"
-                            "PENDING" -> "⏳ Pending"
-                            "SENDING" -> "📤 Sending..."
-                            "RELAYING" -> "🔁 Relaying"
-                            "DELIVERED" -> "✓✓ Delivered"
-                            else -> ""
+                        val (stateLabel, stateColor) = when (message.deliveryStatus) {
+                            DeliveryStatus.QUEUED -> "⏳ Queued" to contentColor.copy(alpha = 0.7f)
+                            DeliveryStatus.SENT -> "📤 Sent" to Orange60
+                            DeliveryStatus.DELIVERED -> "✓ Delivered" to SafeGreen
+                            DeliveryStatus.ACKNOWLEDGED -> "✓✓ Confirmed" to SafeGreen
+                            DeliveryStatus.FAILED -> "⚠ Failed" to SosRed
                         }
 
                         Text(

@@ -1,6 +1,7 @@
 package com.meshaid.app.di
 
 import android.content.Context
+import com.meshaid.core.crypto.CryptoManager
 import com.meshaid.transport.api.Transport
 import com.meshaid.transport.ble.BleTransport
 import com.meshaid.transport.wifidirect.WifiDirectTransport
@@ -17,8 +18,17 @@ object TransportModule {
 
     @Provides
     @Singleton
-    fun provideBleTransport(@ApplicationContext context: Context): BleTransport {
-        return BleTransport(context)
+    fun provideBleTransport(
+        @ApplicationContext context: Context,
+        cryptoManager: CryptoManager
+    ): BleTransport {
+        return BleTransport(context).also {
+            it.cryptoManager = cryptoManager
+
+            // Load display name from identity preferences
+            val prefs = context.getSharedPreferences("meshaid_identity", Context.MODE_PRIVATE)
+            it.localDisplayName = prefs.getString("display_name", "MeshAid User") ?: "MeshAid User"
+        }
     }
 
     @Provides

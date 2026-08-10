@@ -84,6 +84,34 @@ class CryptoManager {
     }
 
     /**
+     * Sign arbitrary raw bytes using our private key.
+     * Used for identity handshake packets and other non-message signatures.
+     */
+    fun signRaw(data: ByteArray): ByteArray {
+        val privateKey = requireKeyPair().private
+        val signer = Signature.getInstance("SHA256withECDSA")
+        signer.initSign(privateKey)
+        signer.update(data)
+        return signer.sign()
+    }
+
+    /**
+     * Verify a signature over arbitrary raw bytes against a public key.
+     * Used for identity handshake verification.
+     */
+    fun verifyRaw(data: ByteArray, signature: ByteArray, publicKeyBytes: ByteArray): Boolean {
+        return try {
+            val publicKey = decodePublicKey(publicKeyBytes)
+            val verifier = Signature.getInstance("SHA256withECDSA")
+            verifier.initVerify(publicKey)
+            verifier.update(data)
+            verifier.verify(signature)
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /**
      * Sign a message. Signs over (id + type_bytes + payload).
      * This matches the spec: "signature over (id + type + payload) by sender_pubkey"
      */
