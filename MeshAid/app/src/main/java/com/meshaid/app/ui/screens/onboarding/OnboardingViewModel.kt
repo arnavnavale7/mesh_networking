@@ -163,7 +163,7 @@ class OnboardingViewModel @Inject constructor(
                 .putString("private_key", android.util.Base64.encodeToString(
                     cryptoManager.getPrivateKeyBytes(), android.util.Base64.NO_WRAP
                 ))
-                .apply()
+                .commit()
 
             _state.value = _state.value.copy(
                 identityGenerated = true,
