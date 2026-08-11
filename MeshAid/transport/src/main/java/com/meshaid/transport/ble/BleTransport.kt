@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -67,7 +68,7 @@ class BleTransport(
     private val gattServer = BleGattServerManager(context)
     private val gattClient = BleGattClientManager(context)
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var dutyCycleJob: Job? = null
     private var connectionMaintenanceJob: Job? = null
 
@@ -78,8 +79,8 @@ class BleTransport(
     private val _discoveredPeers = MutableStateFlow<List<TransportPeer>>(emptyList())
     override val discoveredPeers: StateFlow<List<TransportPeer>> = _discoveredPeers.asStateFlow()
 
-    override val incomingConnections: Flow<TransportConnection>
-        get() = gattServer.incomingConnections
+    private val _incomingConnections = MutableSharedFlow<TransportConnection>(extraBufferCapacity = 64)
+    override val incomingConnections: Flow<TransportConnection> = _incomingConnections.asSharedFlow()
 
     private var isStarted = false
 
@@ -130,19 +131,42 @@ class BleTransport(
         }
 
         Log.d(TAG, "Starting BLE transport")
+        Log.d(TAG, "Adapter: ${bluetoothAdapter?.name}, enabled: ${bluetoothAdapter?.isEnabled}")
+        Log.d(TAG, "Advertiser available: ${advertiser != null}, Scanner available: ${scanner != null}")
         isStarted = true
 
         // Start GATT server to accept incoming connections
-        gattServer.start()
+        try {
+            gattServer.start()
+            Log.d(TAG, "GATT server started")
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to start GATT server: ${e.message}", e)
+        }
 
         // Start advertising so others can find us
-        advertiser?.startAdvertising()
+        if (advertiser != null) {
+            advertiser?.startAdvertising()
+        } else {
+            Log.e(TAG, "BLE Advertiser is null — this device won't be discoverable!")
+        }
 
         // Live-forward scanner discoveries to our own StateFlow so that
         // PeersViewModel and MeshRouter always see real-time updates.
         scope.launch {
             scanner?.discoveredPeers?.collect { peers ->
                 _discoveredPeers.value = peers
+            }
+        }
+        
+        // Intercept incoming connections to perform identity exchange
+        scope.launch {
+            gattServer.incomingConnections.collect { rawConnection ->
+                scope.launch {
+                    val verified = handleIncomingWithIdentity(rawConnection)
+                    if (verified) {
+                        _incomingConnections.emit(rawConnection)
+                    }
+                }
             }
         }
 
@@ -154,33 +178,49 @@ class BleTransport(
     }
 
     override fun stop() {
-        if (!isStarted) return
-
-        Log.d(TAG, "Stopping BLE transport")
-        isStarted = false
+        Log.d(TAG, "Stopping BLE transport (wasStarted=$isStarted)")
 
         dutyCycleJob?.cancel()
         connectionMaintenanceJob?.cancel()
-        scanner?.stopScanning()
-        advertiser?.stopAdvertising()
-        gattServer.stop()
 
-        // Close all pooled connections
-        scope.launch {
-            connectionPoolMutex.withLock {
-                connectionPool.values.forEach { conn ->
-                    try { conn.close() } catch (_: Exception) {}
-                }
-                connectionPool.clear()
-                verifiedPeers.clear()
-            }
+        try { scanner?.stopScanning() } catch (e: Exception) {
+            Log.w(TAG, "Error stopping scanner: ${e.message}")
+        }
+        try { advertiser?.stopAdvertising() } catch (e: Exception) {
+            Log.w(TAG, "Error stopping advertiser: ${e.message}")
+        }
+        try { gattServer.stop() } catch (e: Exception) {
+            Log.w(TAG, "Error stopping GATT server: ${e.message}")
         }
 
-        scope.cancel()
+        // Close all pooled connections
+        try {
+            val connectionsToClose = synchronized(connectionPool) {
+                val list = connectionPool.values.toList()
+                connectionPool.clear()
+                verifiedPeers.clear()
+                list
+            }
+            connectionsToClose.forEach { conn ->
+                try { kotlinx.coroutines.runBlocking { conn.close() } } catch (_: Exception) {}
+            }
+        } catch (_: Exception) {}
+
+        try { scope.cancel() } catch (_: Exception) {}
+        // Create a fresh scope for the next start()
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        isStarted = false
     }
 
     @SuppressLint("MissingPermission")
     override suspend fun connect(peer: TransportPeer): TransportConnection {
+        return getOrConnect(peer)
+    }
+
+    /**
+     * Create a new raw connection without pooling or identity exchange (used internally)
+     */
+    private suspend fun connectRaw(peer: TransportPeer): TransportConnection {
         val adapter = bluetoothAdapter
             ?: throw com.meshaid.transport.api.TransportException("Bluetooth not available")
 
@@ -215,7 +255,7 @@ class BleTransport(
         }
 
         // Create new connection
-        val connection = connect(peer)
+        val connection = connectRaw(peer)
 
         // Perform identity exchange
         val verified = performIdentityExchange(connection)
@@ -332,21 +372,17 @@ class BleTransport(
             connection.send(framed)
             Log.d(TAG, "Sent identity packet to ${connection.peer.address}")
 
-            // Wait for remote's identity (with timeout handled by caller)
-            var remotePacket: IdentityPacket? = null
-            val receiveJob = scope.launch {
-                connection.receive().collect { data ->
-                    if (data.isNotEmpty() && data[0] == BleConstants.FrameType.HANDSHAKE) {
-                        val packetBytes = data.copyOfRange(1, data.size)
-                        remotePacket = IdentityPacket.deserialize(packetBytes)
-                        return@collect
-                    }
-                }
-            }
-
             // Wait up to 5 seconds for remote identity
-            delay(5000)
-            receiveJob.cancel()
+            var remotePacket: IdentityPacket? = null
+            try {
+                kotlinx.coroutines.withTimeout(5000) {
+                    val data = connection.receive().first { it.isNotEmpty() && it[0] == BleConstants.FrameType.HANDSHAKE }
+                    val packetBytes = data.copyOfRange(1, data.size)
+                    remotePacket = IdentityPacket.deserialize(packetBytes)
+                }
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                Log.w(TAG, "Timed out waiting for identity packet from ${connection.peer.address}")
+            }
 
             val remote = remotePacket
             if (remote == null) {

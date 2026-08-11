@@ -258,8 +258,17 @@ class BleGattServerManager(
         }
 
         override suspend fun send(data: ByteArray) {
+            // Wait for up to 10 seconds for the client to discover services and enable notifications
             if (!notificationsEnabled) {
-                throw TransportException("Notifications not enabled by client")
+                var waitedMs = 0
+                while (!notificationsEnabled && waitedMs < 10000) {
+                    kotlinx.coroutines.delay(100)
+                    waitedMs += 100
+                }
+                
+                if (!notificationsEnabled) {
+                    throw TransportException("Notifications not enabled by client within timeout")
+                }
             }
 
             val server = gattServer ?: throw TransportException("GATT server closed")
