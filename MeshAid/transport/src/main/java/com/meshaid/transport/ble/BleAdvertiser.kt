@@ -44,9 +44,14 @@ class BleAdvertiser(
     fun startAdvertising() {
         if (isAdvertising) return
 
+        Log.d(TAG, "Attempting to start BLE advertising...")
+        Log.d(TAG, "Adapter: ${bluetoothAdapter.name}, " +
+            "multiAdv=${bluetoothAdapter.isMultipleAdvertisementSupported}")
+
         advertiser = bluetoothAdapter.bluetoothLeAdvertiser
         if (advertiser == null) {
-            Log.e(TAG, "BLE Advertiser not available on this device")
+            Log.e(TAG, "BLE Advertiser not available on this device " +
+                "(isMultipleAdvertisementSupported=${bluetoothAdapter.isMultipleAdvertisementSupported})")
             return
         }
 
@@ -63,14 +68,11 @@ class BleAdvertiser(
             .addServiceUuid(ParcelUuid(BleConstants.SERVICE_UUID))
             .build()
 
-        val scanResponse = AdvertiseData.Builder()
-            .setIncludeDeviceName(true)
-            .build()
-
         try {
-            advertiser?.startAdvertising(settings, data, scanResponse, advertiseCallback)
+            Log.d(TAG, "Calling startAdvertising with UUID: ${BleConstants.SERVICE_UUID}")
+            advertiser?.startAdvertising(settings, data, advertiseCallback)
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to start advertising", e)
+            Log.e(TAG, "Failed to start advertising: ${e.message}", e)
         }
     }
 

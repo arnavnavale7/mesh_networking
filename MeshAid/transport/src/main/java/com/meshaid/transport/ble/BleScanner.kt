@@ -18,9 +18,10 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * Coordinates and executes Bluetooth Low Energy (BLE) central scanning.
  *
- * Configures hardware filters to target the custom MeshAid Service UUID (minimizing background
- * battery drain), maps discoveries into [TransportPeer] objects, and periodically prunes
- * stale, inactive peers from the active peer list.
+ * Uses a dual-scan strategy for maximum compatibility across Android devices:
+ * 1. Primary: Filtered scan targeting only our MeshAid Service UUID (battery-efficient)
+ * 2. Fallback: Unfiltered scan that checks service UUIDs in the scan result data
+ *    (works on devices where hardware-level UUID filtering is unreliable)
  */
 class BleScanner(
     private val bluetoothAdapter: BluetoothAdapter
@@ -33,6 +34,7 @@ class BleScanner(
 
     private var scanner: BluetoothLeScanner? = null
     private var isScanning = false
+    private var useUnfilteredScan = false
 
     private val _discoveredPeers = MutableStateFlow<List<TransportPeer>>(emptyList())
     val discoveredPeers: StateFlow<List<TransportPeer>> = _discoveredPeers.asStateFlow()
@@ -40,34 +42,70 @@ class BleScanner(
     // Track peers with their last-seen time for staleness checks
     private val peerMap = mutableMapOf<String, TransportPeer>()
 
-    private val scanCallback = object : ScanCallback() {
+    private val meshAidParcelUuid = ParcelUuid(BleConstants.SERVICE_UUID)
+
+    /**
+     * Callback for filtered scan (only MeshAid devices).
+     */
+    private val filteredScanCallback = object : ScanCallback() {
         @SuppressLint("MissingPermission")
         override fun onScanResult(callbackType: Int, result: ScanResult) {
-            val device = result.device
-            val address = device.address ?: return
-            val name = try { device.name } catch (e: SecurityException) { null }
-            val rssi = result.rssi
-
-            val peer = TransportPeer(
-                address = address,
-                name = name,
-                transportType = TransportType.BLE,
-                rssi = rssi,
-                lastDiscoveredAt = System.currentTimeMillis()
-            )
-
-            synchronized(peerMap) {
-                peerMap[address] = peer
-                pruneStale()
-                _discoveredPeers.value = peerMap.values.toList()
-            }
-
-            Log.d(TAG, "Discovered peer: $address (${name ?: "unnamed"}) rssi=$rssi")
+            handleScanResult(result, "filtered")
         }
 
         override fun onScanFailed(errorCode: Int) {
-            Log.e(TAG, "Scan failed: error=$errorCode")
+            Log.e(TAG, "Filtered scan failed: error=$errorCode — falling back to unfiltered scan")
             isScanning = false
+            useUnfilteredScan = true
+            // Try unfiltered scan as fallback
+            startUnfilteredScan()
+        }
+    }
+
+    /**
+     * Callback for unfiltered scan (all BLE devices, we check UUID manually).
+     */
+    private val unfilteredScanCallback = object : ScanCallback() {
+        @SuppressLint("MissingPermission")
+        override fun onScanResult(callbackType: Int, result: ScanResult) {
+            // Check if this device is advertising our MeshAid service UUID
+            val serviceUuids = result.scanRecord?.serviceUuids
+            if (serviceUuids != null && serviceUuids.contains(meshAidParcelUuid)) {
+                handleScanResult(result, "unfiltered")
+            }
+        }
+
+        override fun onScanFailed(errorCode: Int) {
+            Log.e(TAG, "Unfiltered scan also failed: error=$errorCode")
+            isScanning = false
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun handleScanResult(result: ScanResult, source: String) {
+        val device = result.device
+        val address = device.address ?: return
+        val name = try { device.name } catch (e: SecurityException) { null }
+        val rssi = result.rssi
+
+        val peer = TransportPeer(
+            address = address,
+            name = name,
+            transportType = TransportType.BLE,
+            rssi = rssi,
+            lastDiscoveredAt = System.currentTimeMillis()
+        )
+
+        synchronized(peerMap) {
+            val isNew = !peerMap.containsKey(address)
+            peerMap[address] = peer
+            pruneStale()
+            _discoveredPeers.value = peerMap.values.toList()
+            if (isNew) {
+                Log.i(TAG, "NEW MeshAid peer discovered via $source scan: " +
+                    "$address (${name ?: "unnamed"}) rssi=$rssi " +
+                    "[total peers: ${peerMap.size}]")
+            }
         }
     }
 
@@ -80,26 +118,52 @@ class BleScanner(
 
         scanner = bluetoothAdapter.bluetoothLeScanner
         if (scanner == null) {
-            Log.e(TAG, "BLE Scanner not available")
+            Log.e(TAG, "BLE Scanner not available — bluetoothLeScanner is null")
             return
         }
 
-        // Filter to only discover devices advertising our service UUID
+        if (useUnfilteredScan) {
+            startUnfilteredScan()
+        } else {
+            startFilteredScan()
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startFilteredScan() {
         val filter = ScanFilter.Builder()
-            .setServiceUuid(ParcelUuid(BleConstants.SERVICE_UUID))
+            .setServiceUuid(meshAidParcelUuid)
             .build()
 
         val settings = ScanSettings.Builder()
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
-            .setReportDelay(0) // Immediate callback per result
+            .setReportDelay(0)
             .build()
 
         try {
-            scanner?.startScan(listOf(filter), settings, scanCallback)
+            scanner?.startScan(listOf(filter), settings, filteredScanCallback)
             isScanning = true
-            Log.d(TAG, "BLE scanning started")
+            Log.d(TAG, "BLE filtered scanning started (UUID: ${BleConstants.SERVICE_UUID})")
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to start scanning", e)
+            Log.e(TAG, "Failed to start filtered scanning, trying unfiltered", e)
+            useUnfilteredScan = true
+            startUnfilteredScan()
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startUnfilteredScan() {
+        val settings = ScanSettings.Builder()
+            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+            .setReportDelay(0)
+            .build()
+
+        try {
+            scanner?.startScan(null, settings, unfilteredScanCallback)
+            isScanning = true
+            Log.d(TAG, "BLE unfiltered scanning started (checking UUID in results)")
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to start unfiltered scanning", e)
         }
     }
 
@@ -111,7 +175,11 @@ class BleScanner(
         if (!isScanning) return
 
         try {
-            scanner?.stopScan(scanCallback)
+            if (useUnfilteredScan) {
+                scanner?.stopScan(unfilteredScanCallback)
+            } else {
+                scanner?.stopScan(filteredScanCallback)
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to stop scanning", e)
         }
