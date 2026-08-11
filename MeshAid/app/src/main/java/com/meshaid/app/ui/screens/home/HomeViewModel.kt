@@ -1,13 +1,18 @@
 package com.meshaid.app.ui.screens.home
 
+import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.content.Context
+import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Build
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.meshaid.transport.api.Transport
+import com.meshaid.transport.ble.BleTransport
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.delay
@@ -22,7 +27,16 @@ data class TelemetryState(
     val isWifiOnline: Boolean = false,
     val isBluetoothEnabled: Boolean = false,
     val isGpsEnabled: Boolean = false,
-    val nearbyDeviceCount: Int = 0
+    val nearbyDeviceCount: Int = 0,
+    // BLE diagnostics
+    val bleAdapterAvailable: Boolean = false,
+    val bleAdvertiserSupported: Boolean = false,
+    val bleScanPermission: Boolean = false,
+    val bleAdvertisePermission: Boolean = false,
+    val bleConnectPermission: Boolean = false,
+    val locationPermission: Boolean = false,
+    val bleTransportStarted: Boolean = false,
+    val diagnosticText: String = ""
 )
 
 data class EmergencyAlert(
@@ -122,17 +136,67 @@ class HomeViewModel @Inject constructor(
             false
         }
 
+        val btAdapterAvailable = btAdapter != null
+        val btAdvertiserSupported = try {
+            btAdapter?.isMultipleAdvertisementSupported == true
+        } catch (e: SecurityException) {
+            false
+        }
+
         val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
         val gpsEnabled = locationManager?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true
 
+        // Check runtime permissions
+        val hasScanPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
+        } else true
+
+        val hasAdvPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_ADVERTISE) == PackageManager.PERMISSION_GRANTED
+        } else true
+
+        val hasConnPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        } else true
+
+        val hasLocPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
         // Sum nearby devices across all transports
         val count = transports.sumOf { it.discoveredPeers.value.size }
+
+        // Check if BLE transport was started
+        val bleTransport = transports.filterIsInstance<BleTransport>().firstOrNull()
+        val bleStarted = bleTransport?.isEnabled() == true && bleTransport.isAvailable()
+
+        // Build diagnostic text
+        val diag = buildString {
+            appendLine("BLE Adapter: ${if (btAdapterAvailable) "✅" else "❌"}")
+            appendLine("BT Enabled: ${if (btEnabled) "✅" else "❌"}")
+            appendLine("Advertiser HW: ${if (btAdvertiserSupported) "✅" else "❌ NOT SUPPORTED"}")
+            appendLine("GPS On: ${if (gpsEnabled) "✅" else "❌"}")
+            appendLine("--- Permissions ---")
+            appendLine("SCAN: ${if (hasScanPerm) "✅" else "❌ DENIED"}")
+            appendLine("ADVERTISE: ${if (hasAdvPerm) "✅" else "❌ DENIED"}")
+            appendLine("CONNECT: ${if (hasConnPerm) "✅" else "❌ DENIED"}")
+            appendLine("LOCATION: ${if (hasLocPerm) "✅" else "❌ DENIED"}")
+            appendLine("--- Transport ---")
+            appendLine("Peers found: $count")
+        }
 
         _telemetry.value = TelemetryState(
             isWifiOnline = online,
             isBluetoothEnabled = btEnabled,
             isGpsEnabled = gpsEnabled,
-            nearbyDeviceCount = count
+            nearbyDeviceCount = count,
+            bleAdapterAvailable = btAdapterAvailable,
+            bleAdvertiserSupported = btAdvertiserSupported,
+            bleScanPermission = hasScanPerm,
+            bleAdvertisePermission = hasAdvPerm,
+            bleConnectPermission = hasConnPerm,
+            locationPermission = hasLocPerm,
+            bleTransportStarted = bleStarted,
+            diagnosticText = diag
         )
     }
 }
+

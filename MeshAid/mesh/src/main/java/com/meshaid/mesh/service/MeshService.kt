@@ -137,13 +137,26 @@ class MeshService : Service() {
         }
 
         // Start all transports
+        // Stop any previously-started transports first so they can retry
+        // (handles the case where service started before permissions were granted)
         if (transports.isEmpty()) {
             Log.e(TAG, "No transports available — BLE/Wi-Fi advertising and scanning will NOT start")
         }
         for (transport in transports) {
+            try {
+                transport.stop()
+            } catch (e: Exception) {
+                // Ignore stop errors
+            }
+        }
+        for (transport in transports) {
             if (transport.isAvailable() && transport.isEnabled()) {
-                transport.start()
-                Log.d(TAG, "Started transport: ${transport.type}")
+                try {
+                    transport.start()
+                    Log.d(TAG, "Started transport: ${transport.type}")
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to start transport ${transport.type}: ${e.message}", e)
+                }
             } else {
                 Log.w(TAG, "Transport ${transport.type} not available or not enabled " +
                     "(available=${transport.isAvailable()}, enabled=${transport.isEnabled()})")
@@ -232,10 +245,11 @@ class MeshService : Service() {
 
     private fun buildNotification(title: String, text: String): Notification {
         // Intent to open the app when notification is tapped
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName) ?: Intent()
         val pendingIntent = PendingIntent.getActivity(
             this,
             0,
-            packageManager.getLaunchIntentForPackage(packageName),
+            launchIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
