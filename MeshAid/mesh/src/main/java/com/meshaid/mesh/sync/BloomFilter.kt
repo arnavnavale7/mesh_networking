@@ -116,10 +116,21 @@ class BloomFilter(
          * Deserialize a Bloom filter from bytes received over the wire.
          */
         fun fromByteArray(data: ByteArray): BloomFilter {
+            if (data.size < 12) {
+                throw IllegalArgumentException("Invalid BloomFilter data: too small")
+            }
             val header = ByteBuffer.wrap(data, 0, 12)
             val sizeBits = header.getInt()
             val hashCount = header.getInt()
             val itemCount = header.getInt()
+
+            // Validate against absurd values to prevent OOM (e.g. if we accidentally read a MessageEnvelope)
+            if (sizeBits <= 0 || sizeBits > 10_000_000) {
+                throw IllegalArgumentException("Invalid BloomFilter sizeBits: $sizeBits")
+            }
+            if (hashCount <= 0 || hashCount > 100) {
+                throw IllegalArgumentException("Invalid BloomFilter hashCount: $hashCount")
+            }
 
             val filter = BloomFilter(sizeBits, hashCount)
             val bitData = data.copyOfRange(12, data.size)

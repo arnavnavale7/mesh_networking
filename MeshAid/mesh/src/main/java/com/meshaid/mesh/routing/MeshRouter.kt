@@ -63,6 +63,9 @@ class MeshRouter(
 
     // Set of peer addresses currently being synced to avoid concurrent syncs
     private val activeSyncs = mutableSetOf<String>()
+    
+    // Map of peer address to last sync attempt timestamp (for backoff)
+    private val lastSyncAttempt = mutableMapOf<String, Long>()
 
     // Emits messages that are addressed to this device (for UI delivery)
     private val _localMessages = MutableSharedFlow<MessageEnvelope>(extraBufferCapacity = 64)
@@ -275,18 +278,6 @@ class MeshRouter(
                     )
                 )
             }
-
-            // Trigger sync with the newly identified peer
-            try {
-                val exchanged = syncEngine.performSync(event.connection) { envelope ->
-                    processReceivedMessage(envelope, event.connection.peer)
-                }
-                if (exchanged > 0) {
-                    Log.d(TAG, "Post-identity sync with ${event.displayName}: $exchanged messages")
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Post-identity sync failed: ${e.message}")
-            }
         }
     }
 
@@ -294,13 +285,17 @@ class MeshRouter(
      * Handle a newly discovered peer — initiate sync if not recently synced.
      */
     private fun handlePeerDiscovered(peer: TransportPeer, transport: Transport) {
-        // Skip if we're already syncing with this peer
-        if (activeSyncs.contains(peer.address)) return
+        val now = System.currentTimeMillis()
 
         scope.launch {
             syncMutex.withLock {
                 if (activeSyncs.contains(peer.address)) return@launch
+                // Wait at least 10 seconds between connection attempts to avoid GATT error 133/257
+                val lastAttempt = lastSyncAttempt[peer.address] ?: 0L
+                if (now - lastAttempt < 10_000) return@launch
+                
                 activeSyncs.add(peer.address)
+                lastSyncAttempt[peer.address] = now
             }
 
             try {
@@ -308,11 +303,6 @@ class MeshRouter(
                 val connection = transport.connect(peer)
 
                 try {
-                    // Phase 2: perform identity exchange for BLE connections
-                    if (transport is BleTransport) {
-                        transport.handleIncomingWithIdentity(connection)
-                    }
-
                     val exchanged = syncEngine.performSync(connection) { envelope ->
                         processReceivedMessage(envelope, peer)
                     }

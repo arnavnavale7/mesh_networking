@@ -10,6 +10,7 @@ import com.meshaid.core.model.MessageEnvelope
 import com.meshaid.core.util.Constants
 import com.meshaid.transport.api.TransportConnection
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.decodeFromByteArray
 import kotlinx.serialization.encodeToByteArray
@@ -184,18 +185,14 @@ class SyncEngine(
         connection: TransportConnection,
         timeoutMs: Long = 10_000
     ): ByteArray? {
-        var result: ByteArray? = null
-        try {
+        return try {
             kotlinx.coroutines.withTimeout(timeoutMs) {
-                connection.receive().collect { data ->
-                    result = data
-                    return@collect
-                }
+                connection.receive().first()
             }
         } catch (e: Exception) {
             Log.w(TAG, "Receive timed out or failed: ${e.message}")
+            null
         }
-        return result
     }
 
     /**
