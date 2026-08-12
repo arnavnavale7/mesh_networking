@@ -10,18 +10,25 @@ import android.bluetooth.BluetoothGattServerCallback
 import android.bluetooth.BluetoothGattService
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
 import android.content.Context
 import android.util.Log
+import android.os.Build
 import com.meshaid.transport.api.TransportConnection
 import com.meshaid.transport.api.TransportException
 import com.meshaid.transport.api.TransportPeer
 import com.meshaid.transport.api.TransportType
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -248,16 +255,24 @@ class BleGattServerManager(
             }
         }
 
+        private val sendMutex = Mutex()
+        @Volatile private var activeNotificationDeferred: CompletableDeferred<Boolean>? = null
+
         fun onNotificationSent(success: Boolean) {
-            // Could track pending notifications here for flow control
+            try {
+                activeNotificationDeferred?.complete(success)
+            } catch (_: IllegalStateException) {
+                // Already completed
+            }
         }
 
         fun handleDisconnect() {
             _isConnected = false
+            activeNotificationDeferred?.complete(false)
             receiveChannel.close()
         }
 
-        override suspend fun send(data: ByteArray) {
+        override suspend fun send(data: ByteArray): Unit = sendMutex.withLock {
             // Wait for up to 10 seconds for the client to discover services and enable notifications
             if (!notificationsEnabled) {
                 var waitedMs = 0
@@ -265,7 +280,7 @@ class BleGattServerManager(
                     kotlinx.coroutines.delay(100)
                     waitedMs += 100
                 }
-                
+
                 if (!notificationsEnabled) {
                     throw TransportException("Notifications not enabled by client within timeout")
                 }
@@ -284,16 +299,39 @@ class BleGattServerManager(
                 .put(data)
                 .array()
 
-            val chunkSize = negotiatedMtu - BleConstants.ATT_OVERHEAD
+            val chunkSize = maxOf(BleConstants.MIN_MTU - BleConstants.ATT_OVERHEAD, negotiatedMtu - BleConstants.ATT_OVERHEAD)
             var offset = 0
             while (offset < framed.size) {
                 val end = minOf(offset + chunkSize, framed.size)
                 val chunk = framed.copyOfRange(offset, end)
 
-                notifyChar.value = chunk
-                server.notifyCharacteristicChanged(device, notifyChar, false)
+                val deferred = CompletableDeferred<Boolean>()
+                activeNotificationDeferred = deferred
 
-                kotlinx.coroutines.delay(20) // Pacing between notifications
+                notifyChar.value = chunk
+                val notified = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val status = server.notifyCharacteristicChanged(device, notifyChar, false, chunk)
+                    status == BluetoothStatusCodes.SUCCESS
+                } else {
+                    @Suppress("DEPRECATION")
+                    server.notifyCharacteristicChanged(device, notifyChar, false)
+                }
+
+                if (!notified) {
+                    activeNotificationDeferred = null
+                    throw TransportException("Failed to notify characteristic at offset $offset")
+                }
+
+                try {
+                    withTimeout(2000L) {
+                        deferred.await()
+                    }
+                } catch (e: TimeoutCancellationException) {
+                    Log.w(TAG, "GATT notification timeout at offset $offset, continuing with fallback pacing")
+                } finally {
+                    activeNotificationDeferred = null
+                }
+
                 offset = end
             }
         }

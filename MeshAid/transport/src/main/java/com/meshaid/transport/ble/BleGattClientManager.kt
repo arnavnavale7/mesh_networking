@@ -9,13 +9,18 @@ import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.util.Log
+import android.bluetooth.BluetoothStatusCodes
+import android.os.Build
 import com.meshaid.transport.api.TransportConnection
 import com.meshaid.transport.api.TransportException
 import com.meshaid.transport.api.TransportPeer
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
 import java.nio.ByteBuffer
@@ -200,7 +205,8 @@ class BleGattClientManager(
             get() = 5_000 // ~5 KB/s typical for BLE GATT
 
         private val receiveChannel = Channel<ByteArray>(Channel.UNLIMITED)
-        private val writeCompletionDeferred = CompletableDeferred<Boolean>()
+        private val sendMutex = Mutex()
+        @Volatile private var activeWriteDeferred: CompletableDeferred<Boolean>? = null
 
         // Reassembly buffer for chunked incoming data
         private var incomingBuffer: ByteBuffer? = null
@@ -247,7 +253,7 @@ class BleGattClientManager(
 
         fun onWriteComplete(success: Boolean) {
             try {
-                writeCompletionDeferred.complete(success)
+                activeWriteDeferred?.complete(success)
             } catch (_: IllegalStateException) {
                 // Already completed
             }
@@ -255,10 +261,11 @@ class BleGattClientManager(
 
         fun handleDisconnect() {
             _isConnected = false
+            activeWriteDeferred?.complete(false)
             receiveChannel.close()
         }
 
-        override suspend fun send(data: ByteArray) {
+        override suspend fun send(data: ByteArray): Unit = sendMutex.withLock {
             val gattInstance = gatt ?: throw TransportException("Not connected")
             val char = writeChar ?: throw TransportException("Write characteristic not available")
 
@@ -269,25 +276,45 @@ class BleGattClientManager(
                 .put(data)
                 .array()
 
-            // Chunk and send
-            val chunkSize = negotiatedMtu - BleConstants.ATT_OVERHEAD
+            // Chunk and send sequentially awaiting GATT write callback
+            val chunkSize = maxOf(BleConstants.MIN_MTU - BleConstants.ATT_OVERHEAD, negotiatedMtu - BleConstants.ATT_OVERHEAD)
             var offset = 0
             while (offset < framed.size) {
                 val end = minOf(offset + chunkSize, framed.size)
                 val chunk = framed.copyOfRange(offset, end)
 
+                val deferred = CompletableDeferred<Boolean>()
+                activeWriteDeferred = deferred
+
                 char.value = chunk
                 char.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
 
-                val writeDeferred = CompletableDeferred<Boolean>()
-                // We reuse a single deferred pattern — simplified for MVP
-                if (!gattInstance.writeCharacteristic(char)) {
-                    throw TransportException("Failed to initiate write")
+                val writeInitiated = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val res = gattInstance.writeCharacteristic(char, chunk, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+                    res == BluetoothStatusCodes.SUCCESS
+                } else {
+                    gattInstance.writeCharacteristic(char)
                 }
 
-                // Wait briefly for write completion
-                // In production, this should use the callback-based deferred
-                kotlinx.coroutines.delay(20) // Small delay between chunks
+                if (!writeInitiated) {
+                    activeWriteDeferred = null
+                    throw TransportException("Failed to initiate GATT write at offset $offset")
+                }
+
+                val success = try {
+                    withTimeout(2000L) {
+                        deferred.await()
+                    }
+                } catch (e: TimeoutCancellationException) {
+                    Log.w(TAG, "GATT write timeout at offset $offset, continuing with fallback pacing")
+                    true
+                } finally {
+                    activeWriteDeferred = null
+                }
+
+                if (!success) {
+                    throw TransportException("GATT write failed with error status at offset $offset")
+                }
 
                 offset = end
             }
