@@ -149,20 +149,27 @@ class ChatViewModel @Inject constructor(
             messageDao.getChatMessages(peerFingerprint, myFingerprint)
                 .collect { entities ->
                     val statuses = meshRouter.messageStatuses.value
-                    _chatMessages.value = entities.map { entity ->
-                        val senderFp = cryptoManager.fingerprint(entity.senderPubKey)
-                        val isMine = senderFp == myFingerprint
-                        val status = statuses[entity.id] ?: if (isMine) DeliveryStatus.SENT else DeliveryStatus.DELIVERED
-                        ChatMessage(
-                            id = entity.id,
-                            text = entity.payload.decodeToString(),
-                            timestamp = entity.createdAt,
-                            isMine = isMine,
-                            isDelivered = status >= DeliveryStatus.SENT,
-                            isAcknowledged = status == DeliveryStatus.ACKNOWLEDGED,
-                            deliveryStatus = status
-                        )
-                    }
+                    _chatMessages.value = entities
+                        .filter { entity ->
+                            val senderFp = cryptoManager.fingerprint(entity.senderPubKey)
+                            (senderFp == myFingerprint && (entity.destination == peerFingerprint || entity.destination == null)) ||
+                            (senderFp == peerFingerprint && (entity.destination == myFingerprint || entity.destination == null)) ||
+                            (entity.destination == peerFingerprint)
+                        }
+                        .map { entity ->
+                            val senderFp = cryptoManager.fingerprint(entity.senderPubKey)
+                            val isMine = senderFp == myFingerprint
+                            val status = statuses[entity.id] ?: if (isMine) DeliveryStatus.SENT else DeliveryStatus.DELIVERED
+                            ChatMessage(
+                                id = entity.id,
+                                text = entity.payload.decodeToString(),
+                                timestamp = entity.createdAt,
+                                isMine = isMine,
+                                isDelivered = status >= DeliveryStatus.SENT,
+                                isAcknowledged = status == DeliveryStatus.ACKNOWLEDGED,
+                                deliveryStatus = status
+                            )
+                        }
                 }
         }
     }
