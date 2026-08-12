@@ -18,10 +18,12 @@ import com.meshaid.mesh.sync.SyncEngine
 import com.meshaid.transport.api.Transport
 import com.meshaid.transport.api.TransportConnection
 import com.meshaid.transport.api.TransportPeer
+import com.meshaid.transport.ble.BleConstants
 import com.meshaid.transport.ble.BleTransport
 import com.meshaid.transport.ble.PeerIdentifiedEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,6 +34,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The core mesh routing orchestrator implementing the flooding/gossip propagation protocols.
@@ -199,8 +202,64 @@ class MeshRouter(
         return envelope
     }
 
+    /** Map of active persistent receive jobs by peer address */
+    private val activeReceiveJobs = ConcurrentHashMap<String, Job>()
+
+    /**
+     * Start a persistent receive loop for an active pooled connection.
+     * Continuously collects frames and dispatches incoming messages/ACKs.
+     */
+    private fun startPersistentReceiveLoop(connection: TransportConnection) {
+        val address = connection.peer.address
+        val existingJob = activeReceiveJobs[address]
+        if (existingJob?.isActive == true) return
+
+        val job = scope.launch {
+            try {
+                Log.d(TAG, "Started persistent receive loop for $address")
+                connection.receive().collect { frame ->
+                    if (frame.isEmpty()) return@collect
+                    val frameType = frame[0]
+                    when (frameType) {
+                        BleConstants.FrameType.MESSAGE,
+                        BleConstants.FrameType.ACK -> {
+                            val payload = frame.copyOfRange(1, frame.size)
+                            try {
+                                val envelope = syncEngine.deserializeEnvelope(payload)
+                                processReceivedMessage(envelope, connection.peer)
+                            } catch (e: Exception) {
+                                Log.w(TAG, "Failed to deserialize envelope from $address: ${e.message}")
+                            }
+                        }
+                        BleConstants.FrameType.SYNC_MANIFEST -> {
+                            Log.d(TAG, "Received SYNC_MANIFEST from $address on pooled connection")
+                        }
+                        BleConstants.FrameType.HANDSHAKE -> {
+                            Log.d(TAG, "Received HANDSHAKE from $address on pooled connection")
+                        }
+                        else -> {
+                            // Fallback in case raw protobuf arrived without frame header
+                            try {
+                                val envelope = syncEngine.deserializeEnvelope(frame)
+                                processReceivedMessage(envelope, connection.peer)
+                            } catch (e: Exception) {
+                                Log.w(TAG, "Unknown frame type ($frameType) from $address")
+                            }
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.d(TAG, "Persistent receive loop closed for $address: ${e.message}")
+            } finally {
+                activeReceiveJobs.remove(address)
+            }
+        }
+        activeReceiveJobs[address] = job
+    }
+
     /**
      * Try to send a message directly to a connected peer via the BLE connection pool.
+     * If not already connected in the pool, attempts on-demand connection to the discovered peer.
      * Returns true if the message was sent successfully.
      */
     private suspend fun trySendDirect(
@@ -209,23 +268,53 @@ class MeshRouter(
     ): Boolean {
         val ble = bleTransport ?: return false
 
-        // Find the peer address for this fingerprint
+        // 1. Check if we already have an active pooled connection for this fingerprint or MAC
+        var targetConnection: TransportConnection? = null
         val activeConnections = ble.getActiveConnections()
         for ((address, connection) in activeConnections) {
             val peerFingerprint = ble.getVerifiedFingerprint(address)
-            if (peerFingerprint == destinationFingerprint) {
-                return try {
-                    val serialized = syncEngine.serializeEnvelope(envelope)
-                    val framed = frameMessage(serialized)
-                    connection.send(framed)
-                    true
-                } catch (e: Exception) {
-                    Log.w(TAG, "Direct send failed to $address: ${e.message}")
-                    false
+            if (peerFingerprint == destinationFingerprint || address.equals(destinationFingerprint, ignoreCase = true)) {
+                if (connection.isConnected) {
+                    targetConnection = connection
+                    break
                 }
             }
         }
-        return false
+
+        // 2. If not already pooled, try on-demand connection to discovered peer
+        if (targetConnection == null) {
+            val targetPeer = ble.findDiscoveredPeer(destinationFingerprint)
+            if (targetPeer != null) {
+                try {
+                    Log.d(TAG, "Attempting on-demand connect to target peer: ${targetPeer.address}")
+                    val newConn = ble.connect(targetPeer)
+                    if (newConn.isConnected) {
+                        targetConnection = newConn
+                        startPersistentReceiveLoop(newConn)
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "On-demand connect failed to ${targetPeer.address}: ${e.message}")
+                }
+            }
+        }
+
+        val connection = targetConnection ?: return false
+
+        return try {
+            val serialized = syncEngine.serializeEnvelope(envelope)
+            val frameType = if (envelope.messageType == MessageType.ACK) {
+                BleConstants.FrameType.ACK
+            } else {
+                BleConstants.FrameType.MESSAGE
+            }
+            val framed = frameMessage(serialized, frameType)
+            connection.send(framed)
+            Log.d(TAG, "Direct sent message ${envelope.id.take(8)} (${envelope.messageType.name}) to ${connection.peer.address}")
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Direct send failed to ${connection.peer.address}: ${e.message}")
+            false
+        }
     }
 
     /**
@@ -235,10 +324,11 @@ class MeshRouter(
         val ble = bleTransport ?: return
         val activeConnections = ble.getActiveConnections()
 
+        val serialized = syncEngine.serializeEnvelope(envelope)
+        val framed = frameMessage(serialized, BleConstants.FrameType.MESSAGE)
+
         for ((address, connection) in activeConnections) {
             try {
-                val serialized = syncEngine.serializeEnvelope(envelope)
-                val framed = frameMessage(serialized)
                 connection.send(framed)
                 Log.d(TAG, "Broadcast message ${envelope.id.take(8)} to $address")
             } catch (e: Exception) {
@@ -252,6 +342,8 @@ class MeshRouter(
      * Updates the peer database with verified identity and triggers sync.
      */
     private fun handlePeerIdentified(event: PeerIdentifiedEvent) {
+        startPersistentReceiveLoop(event.connection)
+
         scope.launch {
             Log.d(TAG, "Peer identified: ${event.displayName} (${event.fingerprint.take(8)}) " +
                 "at ${event.peerAddress}")
@@ -302,6 +394,9 @@ class MeshRouter(
                 Log.d(TAG, "Connecting to discovered peer: ${peer.address}")
                 val connection = transport.connect(peer)
 
+                // Start persistent receive loop immediately on connected link
+                startPersistentReceiveLoop(connection)
+
                 try {
                     val exchanged = syncEngine.performSync(connection) { envelope ->
                         processReceivedMessage(envelope, peer)
@@ -330,6 +425,8 @@ class MeshRouter(
      * Handle an incoming connection from a peer (we're the GATT server).
      */
     private fun handleIncomingConnection(connection: TransportConnection) {
+        startPersistentReceiveLoop(connection)
+
         scope.launch {
             try {
                 Log.d(TAG, "Incoming connection from ${connection.peer.address}")
@@ -390,7 +487,7 @@ class MeshRouter(
                 _sosBeacons.tryEmit(envelope)
             }
 
-            // Generate ACK for direct messages
+            // Generate ACK for direct chat messages
             if (isForMe && envelope.messageType == MessageType.CHAT) {
                 generateAck(envelope)
             }
@@ -469,11 +566,11 @@ class MeshRouter(
     }
 
     /**
-     * Frame a serialized message with the MESSAGE type byte prefix.
+     * Frame a serialized message with the specified frame type byte prefix.
      */
-    private fun frameMessage(serialized: ByteArray): ByteArray {
+    private fun frameMessage(serialized: ByteArray, frameType: Byte = BleConstants.FrameType.MESSAGE): ByteArray {
         val framed = ByteArray(1 + serialized.size)
-        framed[0] = 0x03 // FrameType.MESSAGE
+        framed[0] = frameType
         System.arraycopy(serialized, 0, framed, 1, serialized.size)
         return framed
     }

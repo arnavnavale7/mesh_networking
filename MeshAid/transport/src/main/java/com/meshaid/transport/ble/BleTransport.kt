@@ -310,6 +310,31 @@ class BleTransport(
     }
 
     /**
+     * Look up a discovered peer by MAC address or verified cryptographic fingerprint.
+     */
+    fun findDiscoveredPeer(target: String): TransportPeer? {
+        // Direct MAC address match
+        val byAddress = discoveredPeers.value.firstOrNull { it.address.equals(target, ignoreCase = true) }
+        if (byAddress != null) return byAddress
+
+        // Fingerprint match from verified peers map
+        val addressForFingerprint = verifiedPeers.entries.firstOrNull { it.value.fingerprint == target }?.key
+        if (addressForFingerprint != null) {
+            val peer = discoveredPeers.value.firstOrNull { it.address.equals(addressForFingerprint, ignoreCase = true) }
+            if (peer != null) return peer
+            // Fallback: create a TransportPeer from verified record
+            return TransportPeer(
+                address = addressForFingerprint,
+                name = verifiedPeers[addressForFingerprint]?.displayName,
+                transportType = com.meshaid.transport.api.TransportType.BLE,
+                rssi = null,
+                lastDiscoveredAt = System.currentTimeMillis()
+            )
+        }
+        return null
+    }
+
+    /**
      * Get all currently active (pooled + verified) connections.
      */
     suspend fun getActiveConnections(): Map<String, TransportConnection> {
