@@ -43,20 +43,17 @@ object BleConstants {
 
     /** Protocol message types sent over GATT */
     object FrameType {
+        /** Initial handshake with device identity */
+        const val HANDSHAKE: Byte = 0x01
+
         /** Bloom filter manifest from this device */
-        const val MANIFEST: Byte = 0x01
+        const val SYNC_MANIFEST: Byte = 0x02
 
-        /** List of message IDs this device wants to pull */
-        const val PULL_REQUEST: Byte = 0x02
-
-        /** A complete message envelope */
+        /** A complete message envelope (CHAT, SOS, CHECKIN, BULLETIN) */
         const val MESSAGE: Byte = 0x03
 
-        /** Sync complete signal */
-        const val SYNC_COMPLETE: Byte = 0x04
-
-        /** Initial handshake with device identity */
-        const val HANDSHAKE: Byte = 0x05
+        /** Explicit acknowledgment message */
+        const val ACK: Byte = 0x04
     }
 
     // --- Advertising ---

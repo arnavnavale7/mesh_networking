@@ -9,6 +9,7 @@ import com.meshaid.core.database.entity.SeenMessageEntity
 import com.meshaid.core.model.MessageEnvelope
 import com.meshaid.core.util.Constants
 import com.meshaid.transport.api.TransportConnection
+import com.meshaid.transport.ble.BleConstants
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.ExperimentalSerializationApi
@@ -60,16 +61,22 @@ class SyncEngine(
             val ourFilter = BloomFilter()
             allIds.forEach { ourFilter.add(it) }
 
-            // Send our filter to the peer
+            // Send our filter to the peer (prefixed with SYNC_MANIFEST frame type)
             val filterBytes = ourFilter.toByteArray()
-            connection.send(filterBytes)
+            val framedFilter = byteArrayOf(BleConstants.FrameType.SYNC_MANIFEST) + filterBytes
+            connection.send(framedFilter)
             Log.d(TAG, "Sent manifest (${allIds.size} messages, " +
                 "${filterBytes.size} bytes, FPR=${ourFilter.estimatedFalsePositiveRate()})")
 
             // Receive peer's filter
             val peerFilterData = receiveWithTimeout(connection)
                 ?: return 0
-            val peerFilter = BloomFilter.fromByteArray(peerFilterData)
+            val peerFilterRaw = if (peerFilterData.isNotEmpty() && peerFilterData[0] == BleConstants.FrameType.SYNC_MANIFEST) {
+                peerFilterData.copyOfRange(1, peerFilterData.size)
+            } else {
+                peerFilterData
+            }
+            val peerFilter = BloomFilter.fromByteArray(peerFilterRaw)
             Log.d(TAG, "Received peer's manifest")
 
             // --- Step 2: Compute diff ---
@@ -109,9 +116,10 @@ class SyncEngine(
                 val envelopeBytes = ProtoBuf.encodeToByteArray(
                     MessageEnvelope.serializer(), envelope
                 )
+                val framedMessage = byteArrayOf(BleConstants.FrameType.MESSAGE) + envelopeBytes
 
-                connection.send(envelopeBytes)
-                bytesSent += envelopeBytes.size
+                connection.send(framedMessage)
+                bytesSent += framedMessage.size
                 exchangeCount++
             }
 
@@ -126,8 +134,14 @@ class SyncEngine(
                 try {
                     connection.receive().collect { data ->
                         try {
+                            if (data.isEmpty()) return@collect
+                            val rawData = if (data[0] == BleConstants.FrameType.MESSAGE || data[0] == BleConstants.FrameType.ACK) {
+                                data.copyOfRange(1, data.size)
+                            } else {
+                                data
+                            }
                             val envelope = ProtoBuf.decodeFromByteArray(
-                                MessageEnvelope.serializer(), data
+                                MessageEnvelope.serializer(), rawData
                             )
 
                             // Verify signature
