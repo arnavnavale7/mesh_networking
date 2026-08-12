@@ -27,4 +27,5 @@ dependencies {
     implementation(libs.core.ktx)
     implementation(libs.coroutines.android)
     implementation(libs.serialization.protobuf)
+    testImplementation(libs.junit)
 }
